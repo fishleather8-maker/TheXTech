@@ -281,7 +281,7 @@ static bool compileAndPushChunk(lua_State* L, const std::string& path, const cha
 
 
 struct FrameOffset { int offX = 0; int offY = 0; bool valid = false; };
-struct PlayerCalib { std::unordered_map<int, FrameOffset> frames; };
+struct PlayerCalib { int height = 0; int height_duck = 0; int width = 0; std::unordered_map<int, FrameOffset> frames; };
 static std::vector<PlayerCalib> s_playerCalibs;
 static int s_customPowerupIniId[MAX_PLR_SLOTS] = {};
 static int s_customPowerupItemId[MAX_PLR_SLOTS] = {};
@@ -314,12 +314,31 @@ static int loadPlayerIniCalib(const std::string& filename)
         if(line.front() == '[' && line.back() == ']')
         {
             std::string sec = line.substr(1, line.size() - 2);
+            for(char& ch : sec) ch = (char)std::tolower((unsigned char)ch);
             curCol = -1; curRow = -1;
-            int c = 0, r = 0;
-            if(sscanf(sec.c_str(), "frame-%d-%d", &c, &r) == 2)
+            if(sec == "common") { curCol = -2; curRow = -2; }
+            else
             {
-                curCol = c; curRow = r;
+                int c = 0, r = 0;
+                if(sscanf(sec.c_str(), "frame-%d-%d", &c, &r) == 2)
+                {
+                    curCol = c; curRow = r;
+                }
             }
+            continue;
+        }
+        if(curCol == -2)
+        {
+            auto eq = line.find('=');
+            if(eq == std::string::npos) continue;
+            std::string k = line.substr(0, eq);
+            std::string v = line.substr(eq + 1);
+            for(char& ch : k) ch = (char)std::tolower((unsigned char)ch);
+            while(!k.empty() && std::isspace((unsigned char)k.back())) k.pop_back();
+            while(!v.empty() && std::isspace((unsigned char)v.front())) v.erase(v.begin());
+            if(k == "height") cal.height = std::atoi(v.c_str());
+            else if(k == "height-duck") cal.height_duck = std::atoi(v.c_str());
+            else if(k == "width") cal.width = std::atoi(v.c_str());
             continue;
         }
         if(curCol >= 0 && curRow >= 0)
@@ -687,8 +706,7 @@ static int l_npc_kill(lua_State* L)
     int reason = (lua_gettop(L) >= 2 && !lua_isnil(L, 2)) ? (int)lua_tointeger(L, 2) : 9;
     if(u->idx >= 1 && u->idx <= numNPCs)
     {
-        NPC[u->idx].Killed = (vbint_t)reason;
-        NPCQueues::Killed.push_back(u->idx);
+        KillNPC(u->idx, reason);
     }
     return 0;
 }
@@ -848,7 +866,7 @@ static int l_npc_index(lua_State* L)
     if(strcmp(k, "transform") == 0) { lua_pushcfunction(L, l_npc_transform, "transform"); return 1; }
     if(strcmp(k, "mem") == 0) { lua_pushcfunction(L, l_npc_mem, "mem"); return 1; }
 
-    bool valid = (u->idx >= 1 && u->idx <= numNPCs && NPC[u->idx].Killed == 0);
+    bool valid = (u->idx >= 1 && u->idx <= numNPCs);
     if(strcmp(k, "isValid") == 0) { lua_pushboolean(L, valid); return 1; }
     if(u->idx < 1 || u->idx > numNPCs) { lua_pushnil(L); return 1; }
     const auto& n = NPC[u->idx];
@@ -2901,6 +2919,16 @@ void adjustCustomPlayerOffset(Player_t& p, int& offX, int& offY)
         offX = -it->second.offX;
         offY = -it->second.offY;
     }
+    // Update player hitbox height from INI if specified
+    int targetH = p.Duck ? cal.height_duck : cal.height;
+    if(targetH > 0 && numToD(p.Location.Height) != (double)targetH)
+    {
+        double diff = (double)targetH - numToD(p.Location.Height);
+        p.Location.Y = dToNum(numToD(p.Location.Y) - diff);
+        p.Location.Height = dToNum((double)targetH);
+    }
+    if(cal.width > 0 && numToD(p.Location.Width) != (double)cal.width)
+        p.Location.Width = dToNum((double)cal.width);
 }
 
 void onVanillaTouchBonusEnd(int plrIdx, int npcType)
@@ -2909,7 +2937,6 @@ void onVanillaTouchBonusEnd(int plrIdx, int npcType)
     int slot = (plrIdx < MAX_PLR_SLOTS) ? plrIdx : 0;
     if(s_customPowerup[slot].empty()) return;
 
-    // Only clear custom powerup if player collected a transforming vanilla powerup!
     bool isTransformPowerup = (
         npcType == NPCID_FIRE_POWER_S3 || npcType == NPCID_FIRE_POWER_S1 || npcType == NPCID_FIRE_POWER_S4 ||
         npcType == NPCID_LEAF_POWER || npcType == NPCID_STATUE_POWER || npcType == NPCID_HEAVY_POWER ||
@@ -2919,15 +2946,15 @@ void onVanillaTouchBonusEnd(int plrIdx, int npcType)
     );
     if(!isTransformPowerup) return;
 
-    lua_getglobal(s_L, "_XTechClearPowerupToInventory");
-    if(lua_isfunction(s_L, -1))
-    {
-        pushPlayer(s_L, plrIdx);
-        if(lua_pcall(s_L, 1, 0, 0) != 0)
-            reportError(s_L, "clearPowerup");
-    }
-    else
-        lua_pop(s_L, 1);
+    // Put old custom item in HeldBonus and clear custom powerup state cleanly
+    int oldItem = s_customPowerupItemId[slot];
+    s_customPowerup[slot].clear();
+    s_customPowerupTexId[slot] = 0;
+    s_customPowerupIniId[slot] = 0;
+    s_customPowerupItemId[slot] = 0;
+    s_hideSprite[slot] = false;
+    if(oldItem > 0)
+        Player[plrIdx].HeldBonus = NPCID(oldItem);
 }
 
 } // namespace LuaEngine

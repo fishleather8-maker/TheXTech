@@ -124,8 +124,10 @@ int pfrY(const StdPicture& tx, const Player_t& p)
 //! Get width at the player sprite
 int pfrW(const StdPicture& tx, const Player_t& p)
 {
+    if(tx.h == 1000 || tx.w == 1000)
+        return 100;
     if(tx.h != 512)
-        return 98; // was 99 in VB6, 100 in TheXTech v1.3.5.3-v1.3.7.3
+        return 98;
     else if(p.Character == 5)
         return 64;
     else
