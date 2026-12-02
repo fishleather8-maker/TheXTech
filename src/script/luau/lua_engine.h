@@ -9,6 +9,7 @@ struct StdPicture;
 namespace LuaEngine
 {
     void onLevelLoad();
+    void onWorldLoad();
     void unload();
     void onTick();
     void onTickEnd();

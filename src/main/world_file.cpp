@@ -1,3 +1,6 @@
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 /*
  * TheXTech - A platform game engine ported from old source code for VB6
  *
@@ -572,6 +575,9 @@ bool OpenWorld_Post(const WorldLoad& load)
     SaveWorldStrings();
     resetFrameTimer();
 
+#ifdef THEXTECH_ENABLE_LUAU
+    LuaEngine::onWorldLoad();
+#endif
     return true;
 }
 

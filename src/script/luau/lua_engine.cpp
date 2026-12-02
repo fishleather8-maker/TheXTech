@@ -2552,6 +2552,41 @@ void unload()
     s_nextRefId = 0;
 }
 
+
+void onWorldLoad()
+{
+    unload();
+    if(GameMenu || LevelEditor)
+        return;
+
+    s_L = lua_newstate(l_alloc, nullptr);
+    if(!s_L) return;
+    luaL_openlibs(s_L);
+    registerAPI(s_L);
+
+    // Look for map.luau / map.lua in episode folder
+    std::string mapScript = resolveFileAny("map.luau", false);
+    if(mapScript.empty()) mapScript = resolveFileAny("map.lua", false);
+
+    bool mapLoaded = false;
+    if(!mapScript.empty())
+    {
+        if(compileAndPushChunk(s_L, mapScript, "map"))
+        {
+            if(lua_pcall(s_L, 0, 0, 0) != 0)
+                reportError(s_L, "map");
+            else
+                mapLoaded = true;
+        }
+    }
+
+    s_statusMsg = fmt::sprintf_ne("World Lua ON | map:%s", mapLoaded ? "YES" : "NO");
+    s_statusTimer = 180;
+    s_loaded = true;
+    dispatchGlobalEvent("onStart");
+    callGlobalVoid("onStart");
+}
+
 void onLevelLoad()
 {
     if(!s_savedOrigPhys)
