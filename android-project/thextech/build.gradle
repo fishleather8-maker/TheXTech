@@ -151,7 +151,8 @@ android {
         externalNativeBuild {
             cmake {
                 abiFilters "arm64-v8a"
-                arguments "-DANDROID_PLATFORM=16", "-DANDROID_STL=c++_static", "-DTHEXTECH_ENABLE_LUAU=ON"
+                targets "thextech"
+                arguments "-DANDROID_PLATFORM=16", "-DANDROID_STL=c++_static", "-DTHEXTECH_ENABLE_LUAU=ON", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DLUAU_BUILD_CLI=OFF", "-DLUAU_BUILD_TESTS=OFF"
             }
         }
         ndk{
