@@ -1028,6 +1028,7 @@ static int l_Defines_index(lua_State* L)
     else if(strcmp(k, "player_walkspeed") == 0) lua_pushinteger(L, Physics.PlayerWalkSpeed);
     else if(strcmp(k, "gravity") == 0) lua_pushinteger(L, Physics.PlayerTerminalVelocity);
     else if(strcmp(k, "npc_grav") == 0) lua_pushnumber(L, numToD(Physics.NPCGravity));
+    else if(strcmp(k, "levelFreeze") == 0) lua_pushboolean(L, 0);
     else { lua_rawget(L, 1); if(lua_isnil(L, -1)) { lua_pop(L, 1); lua_pushnumber(L, 0); } }
     return 1;
 }
@@ -1688,6 +1689,7 @@ static void registerAPI(lua_State* L)
     regFn(L, "drawImageToScene", l_Graphics_drawImageToScene);
     regFn(L, "drawImageToSceneWP", l_Graphics_drawImageToScene);
     regFn(L, "drawBox", l_Graphics_drawBox);
+    regFn(L, "loadPlayerIni", l_Graphics_loadPlayerIni);
     lua_setglobal(L, "Graphics");
 
     // SFX, Effect, Misc, Camera, lunatime
