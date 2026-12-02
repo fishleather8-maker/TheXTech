@@ -4,7 +4,7 @@
 
 struct Player_t;
 struct XTColor;
-class StdPicture;
+struct StdPicture;
 
 namespace LuaEngine
 {

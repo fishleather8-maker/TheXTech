@@ -20,6 +20,7 @@
 #include "global_constants.h"
 #include "globals.h"
 #include "global_dirs.h"
+#include "game_main.h"
 #include "npc.h"
 #include "npc_id.h"
 #include "npc_traits.h"
@@ -1278,14 +1279,16 @@ static int l_require(lua_State* L)
     {
         lua_pop(L, 1); // pop _XTechLoaded
         lua_pushstring(L, fmt::sprintf_ne("module '%s' not found", modName.c_str()).c_str());
-        return lua_error(L);
+        lua_error(L);
+        return 0;
     }
 
     if(!compileAndPushChunk(L, found, modName.c_str()))
     {
         lua_pop(L, 1);
         lua_pushstring(L, fmt::sprintf_ne("error compiling module '%s'", modName.c_str()).c_str());
-        return lua_error(L);
+        lua_error(L);
+        return 0;
     }
 
     if(lua_pcall(L, 0, 1, 0) != 0)
@@ -1293,7 +1296,8 @@ static int l_require(lua_State* L)
         std::string err = lua_tostring(L, -1) ? lua_tostring(L, -1) : "error loading module";
         lua_pop(L, 2); // err + _XTechLoaded
         lua_pushstring(L, err.c_str());
-        return lua_error(L);
+        lua_error(L);
+        return 0;
     }
 
     if(lua_isnil(L, -1))
