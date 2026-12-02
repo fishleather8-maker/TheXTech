@@ -14,6 +14,7 @@ namespace LuaEngine
     void onTickEnd();
     void onDraw();
     void onTickNPC(int npcIdx);
+    void onDrawNPC(int npcIdx);
     bool onTouchNPC(int npcIdx, int plrIdx);
     bool onHarmNPC(int npcIdx, int reason, int culprit);
     void onKillNPC(int npcIdx, int reason);

@@ -487,6 +487,11 @@ static inline void s_get_NPC_tint(int A, XTColor& cn)
 void DrawWarningNPC(int Z, num_t camX, num_t camY, int A)
 {
     g_stats.renderedNPCs++;
+#ifdef THEXTECH_ENABLE_LUAU
+    LuaEngine::onDrawNPC(A);
+    if(NPC[A].Frame < 0)
+        return;
+#endif
 
     XTColor cn;
     s_get_NPC_tint(A, cn);
