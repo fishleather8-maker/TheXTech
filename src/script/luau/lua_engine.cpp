@@ -4,6 +4,8 @@
 #include <vector>
 #include <unordered_map>
 #include <algorithm>
+#include <memory>
+#include <type_traits>
 
 #include <lua.h>
 #include <luacode.h>
@@ -35,13 +37,56 @@
 namespace
 {
 
+constexpr int XTECH_NOREF = -1;
+int s_nextRefId = 0;
+
+static int refMake(lua_State* L)
+{
+    lua_getfield(L, LUA_REGISTRYINDEX, "_XTechRefs");
+    if(lua_isnil(L, -1))
+    {
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, LUA_REGISTRYINDEX, "_XTechRefs");
+    }
+    int id = ++s_nextRefId;
+    lua_pushvalue(L, -2);
+    lua_rawseti(L, -2, id);
+    lua_pop(L, 2);
+    return id;
+}
+
+static void refGet(lua_State* L, int id)
+{
+    lua_getfield(L, LUA_REGISTRYINDEX, "_XTechRefs");
+    if(lua_istable(L, -1))
+        lua_rawgeti(L, -1, id);
+    else
+        lua_pushnil(L);
+    lua_remove(L, -2);
+}
+
+static void refFree(lua_State* L, int& id)
+{
+    if(id == XTECH_NOREF) return;
+    lua_getfield(L, LUA_REGISTRYINDEX, "_XTechRefs");
+    if(lua_istable(L, -1))
+    {
+        lua_pushnil(L);
+        lua_rawseti(L, -2, id);
+    }
+    lua_pop(L, 1);
+    id = XTECH_NOREF;
+}
+
 struct NpcCallbacks
 {
-    int onInit = LUA_NOREF;
-    int onTick = LUA_NOREF;
-    int onTouch = LUA_NOREF;
-    int onHarm = LUA_NOREF;
-    int onKill = LUA_NOREF;
+    int onInit = XTECH_NOREF;
+    int onTick = XTECH_NOREF;
+    int onTouch = XTECH_NOREF;
+    int onHarm = XTECH_NOREF;
+    int onKill = XTECH_NOREF;
 };
 
 lua_State* s_L = nullptr;
@@ -59,7 +104,7 @@ bool s_npcInited[maxNPCs + 1] = {};
 int s_npcLastType[maxNPCs + 1] = {};
 
 std::unordered_map<int, NpcCallbacks> s_npcCallbacks;
-std::vector<StdPicture> s_images;
+std::vector<std::unique_ptr<StdPicture>> s_images;
 
 static void* l_alloc(void* ud, void* ptr, size_t osize, size_t nsize)
 {
@@ -250,14 +295,14 @@ static int l_plr_index(lua_State* L)
     else if(strcmp(k, "hideSprite") == 0) lua_pushboolean(L, s_hideSprite[slot]);
     else if(strcmp(k, "data") == 0)
     {
-        if(s_plrDataRef[slot] == LUA_NOREF)
+        if(s_plrDataRef[slot] == XTECH_NOREF)
         {
             lua_newtable(L);
             lua_pushvalue(L, -1);
-            s_plrDataRef[slot] = luaL_ref(L, LUA_REGISTRYINDEX);
+            s_plrDataRef[slot] = refMake(L);
         }
         else
-            lua_rawgeti(L, LUA_REGISTRYINDEX, s_plrDataRef[slot]);
+            refGet(L, s_plrDataRef[slot]);
     }
     else if(strcmp(k, "keys") == 0)
     {
@@ -422,14 +467,14 @@ static int l_npc_index(lua_State* L)
     else if(strcmp(k, "holdingPlayer") == 0) lua_pushinteger(L, (int)n.HoldingPlayer);
     else if(strcmp(k, "data") == 0)
     {
-        if(s_npcDataRef[u->idx] == LUA_NOREF)
+        if(s_npcDataRef[u->idx] == XTECH_NOREF)
         {
             lua_newtable(L);
             lua_pushvalue(L, -1);
-            s_npcDataRef[u->idx] = luaL_ref(L, LUA_REGISTRYINDEX);
+            s_npcDataRef[u->idx] = refMake(L);
         }
         else
-            lua_rawgeti(L, LUA_REGISTRYINDEX, s_npcDataRef[u->idx]);
+            refGet(L, s_npcDataRef[u->idx]);
     }
     else
         lua_pushnil(L);
@@ -568,11 +613,7 @@ static int l_NPC_spawn(lua_State* L)
     treeNPCAdd(numNPCs);
     NPCQueues::update(idx);
 
-    if(s_npcDataRef[idx] != LUA_NOREF)
-    {
-        luaL_unref(L, LUA_REGISTRYINDEX, s_npcDataRef[idx]);
-        s_npcDataRef[idx] = LUA_NOREF;
-    }
+    refFree(L, s_npcDataRef[idx]);
     s_npcInited[idx] = false;
     s_npcLastType[idx] = id;
 
@@ -626,7 +667,7 @@ static void registerNpcTable(lua_State* L, int id, int tblIdx)
 {
     if(tblIdx < 0) tblIdx = lua_gettop(L) + 1 + tblIdx;
     NpcCallbacks& cb = s_npcCallbacks[id];
-    auto unrefIf = [&](int& ref) { if(ref != LUA_NOREF) { luaL_unref(L, LUA_REGISTRYINDEX, ref); ref = LUA_NOREF; } };
+    auto unrefIf = [&](int& ref) { refFree(L, ref); };
     unrefIf(cb.onInit); unrefIf(cb.onTick); unrefIf(cb.onTouch); unrefIf(cb.onHarm); unrefIf(cb.onKill);
 
     auto grab = [&](const char* f1, const char* f2, int& outRef) {
@@ -637,7 +678,7 @@ static void registerNpcTable(lua_State* L, int id, int tblIdx)
             lua_getfield(L, tblIdx, f2);
         }
         if(lua_isfunction(L, -1))
-            outRef = luaL_ref(L, LUA_REGISTRYINDEX);
+            outRef = refMake(L);
         else
             lua_pop(L, 1);
     };
@@ -665,7 +706,7 @@ static int l_NPC_config(lua_State* L)
 
     auto getInt = [&](const char* k, auto& dst) {
         lua_getfield(L, 2, k);
-        if(lua_isnumber(L, -1)) dst = (decltype(dst))lua_tointeger(L, -1);
+        if(lua_isnumber(L, -1)) dst = static_cast<std::decay_t<decltype(dst)>>(lua_tointeger(L, -1));
         lua_pop(L, 1);
     };
     auto getBool = [&](const char* k, auto dstSetter) {
@@ -765,8 +806,8 @@ static int l_Graphics_loadImage(lua_State* L)
         lua_pushinteger(L, 0);
         return 1;
     }
-    s_images.emplace_back();
-    XRender::lazyLoadPicture(s_images.back(), p);
+    s_images.push_back(std::make_unique<StdPicture>());
+    XRender::lazyLoadPicture(*s_images.back(), p);
     lua_pushinteger(L, (lua_Integer)s_images.size());
     return 1;
 }
@@ -775,8 +816,8 @@ static int l_Graphics_getImageSize(lua_State* L)
 {
     int id = (int)luaL_checkinteger(L, 1);
     if(id < 1 || id > (int)s_images.size()) { lua_pushinteger(L, 0); lua_pushinteger(L, 0); return 2; }
-    lua_pushinteger(L, s_images[id - 1].w);
-    lua_pushinteger(L, s_images[id - 1].h);
+    lua_pushinteger(L, s_images[id - 1]->w);
+    lua_pushinteger(L, s_images[id - 1]->h);
     return 2;
 }
 
@@ -784,7 +825,7 @@ static void drawImageCommon(lua_State* L, bool sceneCoords)
 {
     int id = (int)luaL_checkinteger(L, 1);
     if(id < 1 || id > (int)s_images.size()) return;
-    StdPicture& pic = s_images[id - 1];
+    StdPicture& pic = *s_images[id - 1];
     if(!pic.inited) return;
 
     double x = luaL_checknumber(L, 2);
@@ -1001,13 +1042,14 @@ namespace LuaEngine
 void unload()
 {
     s_loaded = false;
+    s_nextRefId = 0;
     s_npcCallbacks.clear();
     s_images.clear();
     for(int i = 0; i < MAX_PLR_SLOTS; ++i)
-        s_plrDataRef[i] = LUA_NOREF;
+        s_plrDataRef[i] = XTECH_NOREF;
     for(int i = 0; i <= maxNPCs; ++i)
     {
-        s_npcDataRef[i] = LUA_NOREF;
+        s_npcDataRef[i] = XTECH_NOREF;
         s_npcInited[i] = false;
         s_npcLastType[i] = 0;
     }
@@ -1098,11 +1140,7 @@ void onTickNPC(int npcIdx)
 
     if(s_npcLastType[npcIdx] != id)
     {
-        if(s_npcDataRef[npcIdx] != LUA_NOREF)
-        {
-            luaL_unref(s_L, LUA_REGISTRYINDEX, s_npcDataRef[npcIdx]);
-            s_npcDataRef[npcIdx] = LUA_NOREF;
-        }
+        refFree(s_L, s_npcDataRef[npcIdx]);
         s_npcInited[npcIdx] = false;
         s_npcLastType[npcIdx] = id;
     }
@@ -1114,18 +1152,18 @@ void onTickNPC(int npcIdx)
     if(!s_npcInited[npcIdx])
     {
         s_npcInited[npcIdx] = true;
-        if(it->second.onInit != LUA_NOREF)
+        if(it->second.onInit != XTECH_NOREF)
         {
-            lua_rawgeti(s_L, LUA_REGISTRYINDEX, it->second.onInit);
+            refGet(s_L, it->second.onInit);
             pushNPC(s_L, npcIdx);
             if(lua_pcall(s_L, 1, 0, 0) != 0)
                 reportError(s_L, "onInitNPC");
         }
     }
 
-    if(it->second.onTick != LUA_NOREF)
+    if(it->second.onTick != XTECH_NOREF)
     {
-        lua_rawgeti(s_L, LUA_REGISTRYINDEX, it->second.onTick);
+        refGet(s_L, it->second.onTick);
         pushNPC(s_L, npcIdx);
         if(lua_pcall(s_L, 1, 0, 0) != 0)
             reportError(s_L, "onTickNPC");
@@ -1137,10 +1175,10 @@ bool onTouchNPC(int npcIdx, int plrIdx)
     if(!s_L || npcIdx < 1 || npcIdx > numNPCs) return false;
     int id = (int)NPC[npcIdx].Type;
     auto it = s_npcCallbacks.find(id);
-    if(it == s_npcCallbacks.end() || it->second.onTouch == LUA_NOREF)
+    if(it == s_npcCallbacks.end() || it->second.onTouch == XTECH_NOREF)
         return false;
 
-    lua_rawgeti(s_L, LUA_REGISTRYINDEX, it->second.onTouch);
+    refGet(s_L, it->second.onTouch);
     pushNPC(s_L, npcIdx);
     pushPlayer(s_L, plrIdx);
     if(lua_pcall(s_L, 2, 1, 0) != 0)
@@ -1158,10 +1196,10 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
     if(!s_L || npcIdx < 1 || npcIdx > numNPCs) return false;
     int id = (int)NPC[npcIdx].Type;
     auto it = s_npcCallbacks.find(id);
-    if(it == s_npcCallbacks.end() || it->second.onHarm == LUA_NOREF)
+    if(it == s_npcCallbacks.end() || it->second.onHarm == XTECH_NOREF)
         return false;
 
-    lua_rawgeti(s_L, LUA_REGISTRYINDEX, it->second.onHarm);
+    refGet(s_L, it->second.onHarm);
     pushNPC(s_L, npcIdx);
     lua_pushinteger(s_L, reason);
     lua_pushinteger(s_L, culprit);
@@ -1180,9 +1218,9 @@ void onKillNPC(int npcIdx, int reason)
     if(!s_L || npcIdx < 1 || npcIdx > numNPCs) return;
     int id = (int)NPC[npcIdx].Type;
     auto it = s_npcCallbacks.find(id);
-    if(it != s_npcCallbacks.end() && it->second.onKill != LUA_NOREF)
+    if(it != s_npcCallbacks.end() && it->second.onKill != XTECH_NOREF)
     {
-        lua_rawgeti(s_L, LUA_REGISTRYINDEX, it->second.onKill);
+        refGet(s_L, it->second.onKill);
         pushNPC(s_L, npcIdx);
         lua_pushinteger(s_L, reason);
         if(lua_pcall(s_L, 2, 0, 0) != 0)
