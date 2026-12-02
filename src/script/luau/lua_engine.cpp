@@ -206,6 +206,26 @@ static XTColor parseColor(lua_State* L, int argIdx, XTColor defCol = XTColor(255
     return XTColor((uint8_t)((c >> 24) & 0xFF), (uint8_t)((c >> 16) & 0xFF), (uint8_t)((c >> 8) & 0xFF), (uint8_t)(c & 0xFF));
 }
 
+static std::string s_cachedAppPath;
+static std::vector<std::unique_ptr<DirListCI>> s_globalDirs;
+static std::unordered_map<std::string, std::unique_ptr<DirListCI>> s_subDirCache;
+
+static void ensureGlobalDirsCached()
+{
+    if(s_cachedAppPath == AppPath && !s_globalDirs.empty())
+        return;
+    s_cachedAppPath = AppPath;
+    s_globalDirs.clear();
+    s_subDirCache.clear();
+    static const char* folders[] = {"", "scripts/", "LuaScriptsLib/", "powerups/", "graphics/npc/", "npc/"};
+    for(const char* fld : folders)
+    {
+        auto d = std::make_unique<DirListCI>();
+        d->setCurDir(AppPath + fld);
+        s_globalDirs.push_back(std::move(d));
+    }
+}
+
 static std::string resolveFileAny(const std::string& relPath, bool checkGlobalAssets = true)
 {
     if(relPath.empty()) return "";
@@ -214,25 +234,26 @@ static std::string resolveFileAny(const std::string& relPath, bool checkGlobalAs
     p = g_dirEpisode.resolveFileCaseExistsAbs(relPath);
     if(!p.empty()) return p;
 
-    // Try splitting subdir/filename for DirListCI on AppPath (works on Android SAF & POSIX!)
     if(checkGlobalAssets)
     {
+        ensureGlobalDirsCached();
         auto pos = relPath.find_last_of('/');
         if(pos != std::string::npos)
         {
             std::string sub = relPath.substr(0, pos + 1);
             std::string fn = relPath.substr(pos + 1);
-            DirListCI d;
-            d.setCurDir(AppPath + sub);
-            p = d.resolveFileCaseExistsAbs(fn);
+            auto& dPtr = s_subDirCache[sub];
+            if(!dPtr)
+            {
+                dPtr = std::make_unique<DirListCI>();
+                dPtr->setCurDir(AppPath + sub);
+            }
+            p = dPtr->resolveFileCaseExistsAbs(fn);
             if(!p.empty()) return p;
         }
-        static const char* folders[] = {"", "scripts/", "LuaScriptsLib/", "powerups/", "graphics/npc/", "npc/"};
-        for(const char* fld : folders)
+        for(const auto& d : s_globalDirs)
         {
-            DirListCI d;
-            d.setCurDir(AppPath + fld);
-            p = d.resolveFileCaseExistsAbs(relPath);
+            p = d->resolveFileCaseExistsAbs(relPath);
             if(!p.empty()) return p;
         }
     }
