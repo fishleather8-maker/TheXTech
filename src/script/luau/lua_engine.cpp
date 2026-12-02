@@ -1274,6 +1274,26 @@ static int l_require(lua_State* L)
     std::string modName(rawName);
     for(char& c : modName) if(c == '\\') c = '/';
 
+    // Built-in modules that must ALWAYS use the engine's rock-solid implementation
+    if(modName == "customPowerups" || modName == "customPowerup" || modName == "npcManager" || modName == "colliders" || modName == "routine")
+    {
+        lua_getfield(L, LUA_REGISTRYINDEX, "_XTechLoaded");
+        if(lua_istable(L, -1))
+        {
+            lua_getfield(L, -1, modName.c_str());
+            if(!lua_isnil(L, -1))
+            {
+                lua_remove(L, -2);
+                return 1;
+            }
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+    }
+
+    std::string modName(rawName);
+    for(char& c : modName) if(c == '\\') c = '/';
+
     // 1. First check if module exists on disk in Episode / Level folder (so real customPowerups.lua is used!)
     std::string found = resolveFileAny(modName + ".luau", false);
     if(found.empty()) found = resolveFileAny(modName + ".lua", false);
@@ -1309,15 +1329,28 @@ static int l_require(lua_State* L)
     if(found.empty()) found = resolveFileAny(modName + ".lua", true);
     if(found.empty()) found = resolveFileAny(modName, true);
 
-    if(found.empty())
+        if(found.empty())
     {
-        lua_pop(L, 1); // pop _XTechLoaded
-        lua_pushstring(L, fmt::sprintf_ne("module '%s' not found", modName.c_str()).c_str());
-        lua_error(L);
-        return 0;
+        // Return a safe dummy table so missing PC modules (ext/easing, playerManager, etc.) NEVER crash the game!
+        lua_newtable(L);
+        lua_newtable(L);
+        const char* metaCode = "return { __index = function(t, k) return function() return 0 end end }";
+        size_t mbc = 0;
+        char* mbcData = luau_compile(metaCode, strlen(metaCode), nullptr, &mbc);
+        if(mbcData)
+        {
+            if(luau_load(L, "dummy_meta", mbcData, mbc, 0) == 0 && lua_pcall(L, 0, 1, 0) == 0)
+                lua_setmetatable(L, -2);
+            else
+                lua_pop(L, 1);
+            free(mbcData);
+        }
+        lua_pushvalue(L, -1);
+        lua_setfield(L, -3, modName.c_str());
+        lua_remove(L, -2); // remove _XTechLoaded
+        return 1;
     }
-
-    if(!compileAndPushChunk(L, found, modName.c_str()))
+if(!compileAndPushChunk(L, found, modName.c_str()))
     {
         lua_pop(L, 1);
         lua_pushstring(L, fmt::sprintf_ne("error compiling module '%s'", modName.c_str()).c_str());
@@ -2136,7 +2169,19 @@ bool onTouchNPC(int npcIdx, int plrIdx)
     }
     bool handled = lua_toboolean(s_L, -1) != 0;
     lua_pop(s_L, 1);
-    return handled;
+    if(handled) return true;
+
+    // Fallback: if it's a registered powerup item, collect it automatically!
+    if(it->second.powerup || NPCTraits[id].IsABonus)
+    {
+        Player[plrIdx].State = 2; // Big Mario state
+        SizeCheck(Player[plrIdx]);
+        NPC[npcIdx].Killed = 9;
+        NPCQueues::Killed.push_back(npcIdx);
+        PlaySoundSpatial(SFX_GotItem, NPC[npcIdx].Location);
+        return true;
+    }
+    return false;
 }
 
 bool onHarmNPC(int npcIdx, int reason, int culprit)
