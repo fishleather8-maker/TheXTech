@@ -530,7 +530,10 @@ bool EditorScreen::UpdateNPCButton(CallMode mode, int x, int y, NPCID type, bool
     // vbint_t dir = -1;
     // int frame = EditorNPCFrame(type, dir);
     int frame = (type == NPCID_TRANSPARENT_AXE) ? 1 : 0;
-    return UpdateButton(mode, x, y, GFXNPC[type], sel, 0, draw_height * frame, draw_width, draw_height);
+    bool ret = UpdateButton(mode, x, y, GFXNPC[type], sel, 0, draw_height * frame, draw_width, draw_height);
+    if(mode == CallMode::Render && type >= firstCustomNPCType && !GFXNPC[type].inited)
+        SuperPrint(fmt::sprintf_ne("%d", (int)type), 3, x + 2, y + 10, XTColor(235, 235, 255, 220));
+    return ret;
 }
 
 void EditorScreen::UpdateNPC(CallMode mode, int x, int y, NPCID type)

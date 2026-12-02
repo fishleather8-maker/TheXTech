@@ -93,6 +93,8 @@ lua_State* s_L = nullptr;
 bool s_loaded = false;
 std::string s_lastError;
 int s_errorTimer = 0;
+std::string s_statusMsg;
+int s_statusTimer = 0;
 
 constexpr int MAX_PLR_SLOTS = 16;
 std::string s_customPowerup[MAX_PLR_SLOTS];
@@ -171,11 +173,21 @@ static XTColor parseColor(lua_State* L, int argIdx, XTColor defCol = XTColor(255
     return XTColor((uint8_t)((c >> 24) & 0xFF), (uint8_t)((c >> 16) & 0xFF), (uint8_t)((c >> 8) & 0xFF), (uint8_t)(c & 0xFF));
 }
 
-static std::string resolveScriptPath(const std::string& name)
+static std::string resolveScriptPath(const std::string& name, bool checkGlobalAssets = false)
 {
     std::string p = g_dirCustom.resolveFileCaseExistsAbs(name);
-    if(p.empty())
-        p = g_dirEpisode.resolveFileCaseExistsAbs(name);
+    if(p.empty()) p = g_dirCustom.resolveFileCaseExistsAbs("scripts/" + name);
+    if(p.empty()) p = g_dirEpisode.resolveFileCaseExistsAbs(name);
+    if(p.empty()) p = g_dirEpisode.resolveFileCaseExistsAbs("scripts/" + name);
+    if(p.empty() && checkGlobalAssets)
+    {
+        std::string g1 = AppPath + "graphics/npc/" + name;
+        if(Files::fileExists(g1)) return g1;
+        std::string g2 = AppPath + "scripts/" + name;
+        if(Files::fileExists(g2)) return g2;
+        std::string g3 = AppPath + name;
+        if(Files::fileExists(g3)) return g3;
+    }
     return p;
 }
 
@@ -981,19 +993,45 @@ static void registerAPI(lua_State* L)
     lua_newtable(L); regFn(L, "spawn", l_Effect_spawn); lua_setglobal(L, "Effect");
     lua_newtable(L); regFn(L, "log", l_Misc_log); lua_setglobal(L, "Misc");
     lua_newtable(L); regFn(L, "get", l_Camera_get); lua_setglobal(L, "Camera");
+
+    // Basic SMBX2 npcManager compatibility shim
+    const char* shimCode =
+        "npcManager = {}\n"
+        "function npcManager.setNpcSettings(t)\n"
+        "  if t and t.id then NPC.config(t.id, t) end\n"
+        "  return t\n"
+        "end\n"
+        "function npcManager.registerEvent(id, tbl, evtName, fnName)\n"
+        "  if not tbl then return end\n"
+        "  local map = {onTick='onTick', onTickEnd='onTick', onDraw='onDraw', onInit='onInit'}\n"
+        "  local k = map[evtName] or evtName\n"
+        "  local f = fnName and tbl[fnName] or tbl[evtName]\n"
+        "  if type(f) == 'function' then\n"
+        "    tbl[k] = f\n"
+        "    NPC.register(id, tbl)\n"
+        "  end\n"
+        "end\n";
+    size_t sbc = 0;
+    char* bc = luau_compile(shimCode, strlen(shimCode), nullptr, &sbc);
+    if(bc)
+    {
+        if(luau_load(L, "npcManager_shim", bc, sbc, 0) == 0)
+            lua_pcall(L, 0, 0, 0);
+        free(bc);
+    }
 }
 
-static void loadNpcScript(lua_State* L, int id)
+static bool loadNpcScript(lua_State* L, int id)
 {
-    std::string p = resolveScriptPath(fmt::sprintf_ne("npc-%d.luau", id));
+    std::string p = resolveScriptPath(fmt::sprintf_ne("npc-%d.luau", id), true);
     if(p.empty())
-        p = resolveScriptPath(fmt::sprintf_ne("npc-%d.lua", id));
+        p = resolveScriptPath(fmt::sprintf_ne("npc-%d.lua", id), true);
     if(p.empty())
-        return;
+        return false;
 
     std::string cname = fmt::sprintf_ne("npc-%d", id);
     if(!compileAndPushChunk(L, p, cname.c_str()))
-        return;
+        return false;
 
     // Isolated environment inheriting from _G
     lua_newtable(L);
@@ -1010,7 +1048,7 @@ static void loadNpcScript(lua_State* L, int id)
     {
         reportError(L, cname.c_str());
         lua_pop(L, 2); // chunk, env
-        return;
+        return false;
     }
 
     if(lua_istable(L, -1))
@@ -1019,6 +1057,7 @@ static void loadNpcScript(lua_State* L, int id)
         registerNpcTable(L, id, -2); // read callbacks from isolated env
 
     lua_pop(L, 3); // result, env, chunk
+    return true;
 }
 
 static void callGlobalVoid(const char* name)
@@ -1071,24 +1110,29 @@ void onLevelLoad()
     luaL_openlibs(s_L);
     registerAPI(s_L);
 
-    // Load custom NPC scripts (313..412, and any overrides if present)
-    for(int id = firstCustomNPCType; id <= maxNPCType; ++id)
-        loadNpcScript(s_L, id);
+    int npcScriptsLoaded = 0;
+    for(int id = firstCustomNPCType; id <= 412; ++id)
+        if(loadNpcScript(s_L, id)) npcScriptsLoaded++;
+    for(int id = 751; id <= maxNPCType; ++id)
+        if(loadNpcScript(s_L, id)) npcScriptsLoaded++;
 
-    // Load main level/episode script
-    std::string mainScript = resolveScriptPath("luna.luau");
-    if(mainScript.empty()) mainScript = resolveScriptPath("luna.lua");
-    if(mainScript.empty()) mainScript = resolveScriptPath("test.luau");
+    std::string mainScript = resolveScriptPath("luna.luau", true);
+    if(mainScript.empty()) mainScript = resolveScriptPath("luna.lua", true);
 
+    bool lunaLoaded = false;
     if(!mainScript.empty())
     {
         if(compileAndPushChunk(s_L, mainScript, "luna"))
         {
             if(lua_pcall(s_L, 0, 0, 0) != 0)
                 reportError(s_L, "luna");
+            else
+                lunaLoaded = true;
         }
     }
 
+    s_statusMsg = fmt::sprintf_ne("Lua ON | luna:%s | NPCs:%d", lunaLoaded ? "YES" : "NO", npcScriptsLoaded);
+    s_statusTimer = 180;
     s_loaded = true;
     callGlobalVoid("onStart");
 }
@@ -1111,6 +1155,8 @@ void onTick()
 
     if(s_errorTimer > 0)
         s_errorTimer--;
+    if(s_statusTimer > 0)
+        s_statusTimer--;
 
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
     {
@@ -1129,6 +1175,8 @@ void onDraw()
     if(!s_L || GameMenu || LevelEditor || GameOutro)
         return;
     callGlobalVoid("onDraw");
+    if(s_statusTimer > 0 && !s_statusMsg.empty())
+        SuperPrint(s_statusMsg, 4, 16, 42, XTColor(110, 255, 130, 230));
     if(s_errorTimer > 0 && !s_lastError.empty())
         SuperPrint(s_lastError, 4, 16, 16, XTColor(255, 70, 70, 255));
 }

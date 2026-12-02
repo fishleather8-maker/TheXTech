@@ -1399,7 +1399,6 @@ void OpenLevelDataPost()
         tr.loadLevelTranslation(FileNameFull);
 
 #ifdef THEXTECH_ENABLE_LUAU
-    load_test_script();
     LuaEngine::onLevelLoad();
 #endif
 

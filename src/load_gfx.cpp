@@ -869,7 +869,8 @@ void LoadGFX()
         {
             // GFXNPCWidth(A) = 0;
             // GFXNPCHeight(A) = 0;
-            break;
+            if(A < firstCustomNPCType)
+                break;
         }
     }
     UpdateLoad();
