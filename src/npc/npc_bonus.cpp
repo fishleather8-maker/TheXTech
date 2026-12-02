@@ -278,10 +278,27 @@ void TouchBonus(int A, int B)
         return;
 
 #ifdef THEXTECH_ENABLE_LUAU
+    bool _had_custom = false;
+    int _custom_saved_item = 0;
+    int _cb_slot = (A < 16) ? A : 0;
+    extern std::string _xtech_get_custom_powerup(int slot);
+    extern int _xtech_get_custom_item(int slot);
+    extern void _xtech_clear_custom(int slot);
+    if(!_xtech_get_custom_powerup(_cb_slot).empty())
+    {
+        _had_custom = true;
+        _custom_saved_item = _xtech_get_custom_item(_cb_slot);
+        _xtech_clear_custom(_cb_slot);
+        Player[A].State = 1; // temporarily small so vanilla bonus transforms player to new state!
+    }
     struct CustomBonusGuard {
-        int p, t;
-        ~CustomBonusGuard() { LuaEngine::onVanillaTouchBonusEnd(p, t); }
-    } _xtech_cbg{A, (int)NPC[B].Type};
+        int p, saved_item;
+        bool had_custom;
+        ~CustomBonusGuard() {
+            if(had_custom && saved_item > 0)
+                Player[p].HeldBonus = NPCID(saved_item);
+        }
+    } _xtech_cbg{A, _custom_saved_item, _had_custom};
 #endif
     int sfx_extra_item     = (Player[A].Character == 5) ? SFX_HeroHeart : SFX_GotItem;
     int sfx_grow_item      = (Player[A].Character == 5) ? SFX_HeroItem  : SFX_PlayerGrow;

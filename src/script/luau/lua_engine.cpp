@@ -1040,12 +1040,14 @@ static int l_blk_index(lua_State* L)
 static int l_Defines_index(lua_State* L)
 {
     const char* k = luaL_checkstring(L, 2);
-    if(strcmp(k, "jumpheight") == 0) lua_pushinteger(L, Physics.PlayerJumpHeight);
+    if(strcmp(k, "stophit") == 0 || strcmp(k, "stopHit") == 0) StopHit = (int)lua_tointeger(L, 3);
+    else if(strcmp(k, "jumpheight") == 0) lua_pushinteger(L, Physics.PlayerJumpHeight);
     else if(strcmp(k, "player_grav") == 0) lua_pushnumber(L, numToD(Physics.PlayerGravity));
     else if(strcmp(k, "player_runspeed") == 0) lua_pushinteger(L, Physics.PlayerRunSpeed);
     else if(strcmp(k, "player_walkspeed") == 0) lua_pushinteger(L, Physics.PlayerWalkSpeed);
     else if(strcmp(k, "gravity") == 0) lua_pushinteger(L, Physics.PlayerTerminalVelocity);
     else if(strcmp(k, "npc_grav") == 0) lua_pushnumber(L, numToD(Physics.NPCGravity));
+    else if(strcmp(k, "stophit") == 0 || strcmp(k, "stopHit") == 0) lua_pushinteger(L, StopHit);
     else if(strcmp(k, "levelFreeze") == 0) lua_pushboolean(L, 0);
     else { lua_rawget(L, 1); if(lua_isnil(L, -1)) { lua_pop(L, 1); lua_pushnumber(L, 0); } }
     return 1;
@@ -1464,8 +1466,21 @@ static int l_SFX_play(lua_State* L)
 static int l_Effect_spawn(lua_State* L)
 {
     int id = (int)luaL_checkinteger(L, 1);
-    double x = luaL_checknumber(L, 2);
-    double y = luaL_checknumber(L, 3);
+    double x = 0, y = 0;
+    if(lua_isnumber(L, 2))
+    {
+        x = lua_tonumber(L, 2);
+        y = lua_tonumber(L, 3);
+    }
+    else // table or userdata: read .x and .y!
+    {
+        lua_getfield(L, 2, "x");
+        if(lua_isnumber(L, -1)) x = lua_tonumber(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "y");
+        if(lua_isnumber(L, -1)) y = lua_tonumber(L, -1);
+        lua_pop(L, 1);
+    }
     Location_t loc; loc.X = dToNum(x); loc.Y = dToNum(y);
     NewEffect(static_cast<decltype(EFFID_SMOKE_S5)>(id), loc);
     lua_newtable(L);
@@ -2251,6 +2266,8 @@ function cp.addPowerup(name, libPath, items)
                 _XTechDispatchEvent("onPostNPCCollect", v, p)
                 local snd = (type(lib.collectSounds) == "table" and lib.collectSounds.upgrade) or 6
                 SFX.play(snd)
+                Defines.stophit = 40
+                p.immune = 60
                 v:kill(9)
                 return true
             end
@@ -2462,6 +2479,18 @@ static bool dispatchGlobalEvent(const char* evt)
 }
 
 } // namespace
+
+std::string _xtech_get_custom_powerup(int slot) { return (slot >= 0 && slot < MAX_PLR_SLOTS) ? s_customPowerup[slot] : ""; }
+int _xtech_get_custom_item(int slot) { return (slot >= 0 && slot < MAX_PLR_SLOTS) ? s_customPowerupItemId[slot] : 0; }
+void _xtech_clear_custom(int slot) {
+    if(slot >= 0 && slot < MAX_PLR_SLOTS) {
+        s_customPowerup[slot].clear();
+        s_customPowerupTexId[slot] = 0;
+        s_customPowerupIniId[slot] = 0;
+        s_customPowerupItemId[slot] = 0;
+        s_hideSprite[slot] = false;
+    }
+}
 
 namespace LuaEngine
 {
@@ -2917,18 +2946,9 @@ void adjustCustomPlayerOffset(Player_t& p, int& offX, int& offY)
     if(it != cal.frames.end() && it->second.valid)
     {
         offX = -it->second.offX;
-        offY = -it->second.offY;
+        int frameH = p.Duck ? (cal.height_duck > 0 ? cal.height_duck : 30) : (cal.height > 0 ? cal.height : 60);
+        offY = (int)numToD(p.Location.Height) - (it->second.offY + frameH);
     }
-    // Update player hitbox height from INI if specified
-    int targetH = p.Duck ? cal.height_duck : cal.height;
-    if(targetH > 0 && numToD(p.Location.Height) != (double)targetH)
-    {
-        double diff = (double)targetH - numToD(p.Location.Height);
-        p.Location.Y = dToNum(numToD(p.Location.Y) - diff);
-        p.Location.Height = dToNum((double)targetH);
-    }
-    if(cal.width > 0 && numToD(p.Location.Width) != (double)cal.width)
-        p.Location.Width = dToNum((double)cal.width);
 }
 
 void onVanillaTouchBonusEnd(int plrIdx, int npcType)
