@@ -32,12 +32,12 @@
 
 #if defined(__16M__) && !defined(__CALICO__)
 #include "core/16m/sound_stream_16m.h"
-#ifdef THEXTECH_ENABLE_LUAU
-#include "script/luau/lua_engine.h"
-#endif
 #endif
 
 #include "../globals.h"
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include "../config.h"
 #include "../frame_timer.h"
 #include "../game_main.h"

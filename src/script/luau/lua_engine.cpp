@@ -89,6 +89,33 @@ static inline void regFn(lua_State* L, const char* name, lua_CFunction fn)
     lua_setfield(L, -2, name);
 }
 
+static inline double numToD(num_t n)
+{
+#ifdef THEXTECH_FIXED_POINT
+    return (double)n;
+#else
+    return (double)n;
+#endif
+}
+
+static inline num_t dToNum(double d)
+{
+#ifdef THEXTECH_FIXED_POINT
+    return num_t(d, nullptr);
+#else
+    return (num_t)d;
+#endif
+}
+
+static inline numf_t dToNumf(double d)
+{
+#ifdef THEXTECH_FIXED_POINT
+    return numf_t(d, nullptr);
+#else
+    return (numf_t)d;
+#endif
+}
+
 static XTColor parseColor(lua_State* L, int argIdx, XTColor defCol = XTColor(255, 255, 255, 255))
 {
     if(lua_gettop(L) < argIdx || lua_isnil(L, argIdx))
@@ -180,7 +207,7 @@ static int l_plr_isOnGround(lua_State* L)
     PlrHandle* u = (PlrHandle*)luaL_checkudata(L, 1, "XTechPlayer");
     if(u->idx < 1 || u->idx > numPlayers) { lua_pushboolean(L, 0); return 1; }
     const auto& p = Player[u->idx];
-    bool ground = (p.StandingOnNPC != 0 || p.Slope != 0 || ((double)p.Location.SpeedY == 0.0 && p.Jump == 0));
+    bool ground = (p.StandingOnNPC != 0 || p.Slope != 0 || (numToD(p.Location.SpeedY) == 0.0 && p.Jump == 0));
     lua_pushboolean(L, ground ? 1 : 0);
     return 1;
 }
@@ -197,12 +224,12 @@ static int l_plr_index(lua_State* L)
     int slot = (u->idx < MAX_PLR_SLOTS) ? u->idx : 0;
 
     if(strcmp(k, "idx") == 0) lua_pushinteger(L, u->idx);
-    else if(strcmp(k, "x") == 0) lua_pushnumber(L, (double)p.Location.X);
-    else if(strcmp(k, "y") == 0) lua_pushnumber(L, (double)p.Location.Y);
-    else if(strcmp(k, "width") == 0) lua_pushnumber(L, (double)p.Location.Width);
-    else if(strcmp(k, "height") == 0) lua_pushnumber(L, (double)p.Location.Height);
-    else if(strcmp(k, "speedX") == 0) lua_pushnumber(L, (double)p.Location.SpeedX);
-    else if(strcmp(k, "speedY") == 0) lua_pushnumber(L, (double)p.Location.SpeedY);
+    else if(strcmp(k, "x") == 0) lua_pushnumber(L, numToD(p.Location.X));
+    else if(strcmp(k, "y") == 0) lua_pushnumber(L, numToD(p.Location.Y));
+    else if(strcmp(k, "width") == 0) lua_pushnumber(L, numToD(p.Location.Width));
+    else if(strcmp(k, "height") == 0) lua_pushnumber(L, numToD(p.Location.Height));
+    else if(strcmp(k, "speedX") == 0) lua_pushnumber(L, numToD(p.Location.SpeedX));
+    else if(strcmp(k, "speedY") == 0) lua_pushnumber(L, numToD(p.Location.SpeedY));
     else if(strcmp(k, "direction") == 0) lua_pushinteger(L, (int)p.Direction);
     else if(strcmp(k, "powerup") == 0) lua_pushinteger(L, (int)p.State);
     else if(strcmp(k, "character") == 0) lua_pushinteger(L, (int)p.Character);
@@ -259,12 +286,12 @@ static int l_plr_newindex(lua_State* L)
     auto& p = Player[u->idx];
     int slot = (u->idx < MAX_PLR_SLOTS) ? u->idx : 0;
 
-    if(strcmp(k, "x") == 0) p.Location.X = (num_t)lua_tonumber(L, 3);
-    else if(strcmp(k, "y") == 0) p.Location.Y = (num_t)lua_tonumber(L, 3);
-    else if(strcmp(k, "width") == 0) p.Location.Width = (num_t)lua_tonumber(L, 3);
-    else if(strcmp(k, "height") == 0) p.Location.Height = (num_t)lua_tonumber(L, 3);
-    else if(strcmp(k, "speedX") == 0) p.Location.SpeedX = (num_t)lua_tonumber(L, 3);
-    else if(strcmp(k, "speedY") == 0) p.Location.SpeedY = (num_t)lua_tonumber(L, 3);
+    if(strcmp(k, "x") == 0) p.Location.X = dToNum(lua_tonumber(L, 3));
+    else if(strcmp(k, "y") == 0) p.Location.Y = dToNum(lua_tonumber(L, 3));
+    else if(strcmp(k, "width") == 0) p.Location.Width = dToNum(lua_tonumber(L, 3));
+    else if(strcmp(k, "height") == 0) p.Location.Height = dToNum(lua_tonumber(L, 3));
+    else if(strcmp(k, "speedX") == 0) p.Location.SpeedX = dToNum(lua_tonumber(L, 3));
+    else if(strcmp(k, "speedY") == 0) p.Location.SpeedY = dToNum(lua_tonumber(L, 3));
     else if(strcmp(k, "direction") == 0) p.Direction = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "powerup") == 0) p.State = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "character") == 0) p.Character = (vbint_t)lua_tointeger(L, 3);
@@ -310,10 +337,10 @@ static int l_npc_harm(lua_State* L)
 
 static bool aabbOverlap(const Location_t& a, const Location_t& b)
 {
-    return (double)a.X < (double)(b.X + b.Width) &&
-           (double)(a.X + a.Width) > (double)b.X &&
-           (double)a.Y < (double)(b.Y + b.Height) &&
-           (double)(a.Y + a.Height) > (double)b.Y;
+    return numToD(a.X) < numToD(b.X) + numToD(b.Width) &&
+           numToD(a.X) + numToD(a.Width) > numToD(b.X) &&
+           numToD(a.Y) < numToD(b.Y) + numToD(b.Height) &&
+           numToD(a.Y) + numToD(a.Height) > numToD(b.Y);
 }
 
 static int l_npc_collidesWith(lua_State* L)
@@ -323,31 +350,37 @@ static int l_npc_collidesWith(lua_State* L)
     const Location_t& a = NPC[u->idx].Location;
     if(lua_isuserdata(L, 2))
     {
-        if(luaL_getmetatable(L, "XTechPlayer"), lua_getmetatable(L, 2) && lua_rawequal(L, -1, -2))
+        if(lua_getmetatable(L, 2))
         {
-            lua_pop(L, 2);
-            PlrHandle* p = (PlrHandle*)lua_touserdata(L, 2);
-            if(p && p->idx >= 1 && p->idx <= numPlayers)
+            luaL_getmetatable(L, "XTechPlayer");
+            bool isPlr = lua_rawequal(L, -1, -2) != 0;
+            lua_pop(L, 1);
+            if(isPlr)
             {
-                lua_pushboolean(L, aabbOverlap(a, Player[p->idx].Location));
-                return 1;
+                lua_pop(L, 1);
+                PlrHandle* p = (PlrHandle*)lua_touserdata(L, 2);
+                if(p && p->idx >= 1 && p->idx <= numPlayers)
+                {
+                    lua_pushboolean(L, aabbOverlap(a, Player[p->idx].Location));
+                    return 1;
+                }
+            }
+            else
+            {
+                luaL_getmetatable(L, "XTechNPC");
+                bool isNpc = lua_rawequal(L, -1, -2) != 0;
+                lua_pop(L, 2);
+                if(isNpc)
+                {
+                    NpcHandle* n2 = (NpcHandle*)lua_touserdata(L, 2);
+                    if(n2 && n2->idx >= 1 && n2->idx <= numNPCs)
+                    {
+                        lua_pushboolean(L, aabbOverlap(a, NPC[n2->idx].Location));
+                        return 1;
+                    }
+                }
             }
         }
-        else
-            lua_settop(L, 2);
-
-        if(luaL_getmetatable(L, "XTechNPC"), lua_getmetatable(L, 2) && lua_rawequal(L, -1, -2))
-        {
-            lua_pop(L, 2);
-            NpcHandle* n2 = (NpcHandle*)lua_touserdata(L, 2);
-            if(n2 && n2->idx >= 1 && n2->idx <= numNPCs)
-            {
-                lua_pushboolean(L, aabbOverlap(a, NPC[n2->idx].Location));
-                return 1;
-            }
-        }
-        else
-            lua_settop(L, 2);
     }
     lua_pushboolean(L, 0);
     return 1;
@@ -368,12 +401,12 @@ static int l_npc_index(lua_State* L)
 
     if(strcmp(k, "idx") == 0) lua_pushinteger(L, u->idx);
     else if(strcmp(k, "id") == 0) lua_pushinteger(L, (int)n.Type);
-    else if(strcmp(k, "x") == 0) lua_pushnumber(L, (double)n.Location.X);
-    else if(strcmp(k, "y") == 0) lua_pushnumber(L, (double)n.Location.Y);
-    else if(strcmp(k, "width") == 0) lua_pushnumber(L, (double)n.Location.Width);
-    else if(strcmp(k, "height") == 0) lua_pushnumber(L, (double)n.Location.Height);
-    else if(strcmp(k, "speedX") == 0) lua_pushnumber(L, (double)n.Location.SpeedX);
-    else if(strcmp(k, "speedY") == 0) lua_pushnumber(L, (double)n.Location.SpeedY);
+    else if(strcmp(k, "x") == 0) lua_pushnumber(L, numToD(n.Location.X));
+    else if(strcmp(k, "y") == 0) lua_pushnumber(L, numToD(n.Location.Y));
+    else if(strcmp(k, "width") == 0) lua_pushnumber(L, numToD(n.Location.Width));
+    else if(strcmp(k, "height") == 0) lua_pushnumber(L, numToD(n.Location.Height));
+    else if(strcmp(k, "speedX") == 0) lua_pushnumber(L, numToD(n.Location.SpeedX));
+    else if(strcmp(k, "speedY") == 0) lua_pushnumber(L, numToD(n.Location.SpeedY));
     else if(strcmp(k, "direction") == 0) lua_pushinteger(L, (int)n.Direction);
     else if(strcmp(k, "frame") == 0) lua_pushinteger(L, (int)n.Frame);
     else if(strcmp(k, "frameCount") == 0) lua_pushinteger(L, (int)n.FrameCount);
@@ -411,12 +444,12 @@ static int l_npc_newindex(lua_State* L)
     auto& n = NPC[u->idx];
 
     if(strcmp(k, "id") == 0) n.Type = NPCID((int)lua_tointeger(L, 3));
-    else if(strcmp(k, "x") == 0) n.Location.X = (num_t)lua_tonumber(L, 3);
-    else if(strcmp(k, "y") == 0) n.Location.Y = (num_t)lua_tonumber(L, 3);
-    else if(strcmp(k, "width") == 0) n.Location.Width = (num_t)lua_tonumber(L, 3);
-    else if(strcmp(k, "height") == 0) n.Location.Height = (num_t)lua_tonumber(L, 3);
-    else if(strcmp(k, "speedX") == 0) n.Location.SpeedX = (num_t)lua_tonumber(L, 3);
-    else if(strcmp(k, "speedY") == 0) n.Location.SpeedY = (num_t)lua_tonumber(L, 3);
+    else if(strcmp(k, "x") == 0) n.Location.X = dToNum(lua_tonumber(L, 3));
+    else if(strcmp(k, "y") == 0) n.Location.Y = dToNum(lua_tonumber(L, 3));
+    else if(strcmp(k, "width") == 0) n.Location.Width = dToNum(lua_tonumber(L, 3));
+    else if(strcmp(k, "height") == 0) n.Location.Height = dToNum(lua_tonumber(L, 3));
+    else if(strcmp(k, "speedX") == 0) n.Location.SpeedX = dToNum(lua_tonumber(L, 3));
+    else if(strcmp(k, "speedY") == 0) n.Location.SpeedY = dToNum(lua_tonumber(L, 3));
     else if(strcmp(k, "direction") == 0) n.Direction = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "frame") == 0) n.Frame = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "frameCount") == 0) n.FrameCount = (vbint_t)lua_tointeger(L, 3);
@@ -468,10 +501,10 @@ static int l_blk_index(lua_State* L)
     const auto& b = Block[u->idx];
     if(strcmp(k, "idx") == 0) lua_pushinteger(L, u->idx);
     else if(strcmp(k, "id") == 0) lua_pushinteger(L, (int)b.Type);
-    else if(strcmp(k, "x") == 0) lua_pushnumber(L, (double)b.Location.X);
-    else if(strcmp(k, "y") == 0) lua_pushnumber(L, (double)b.Location.Y);
-    else if(strcmp(k, "width") == 0) lua_pushnumber(L, (double)b.Location.Width);
-    else if(strcmp(k, "height") == 0) lua_pushnumber(L, (double)b.Location.Height);
+    else if(strcmp(k, "x") == 0) lua_pushnumber(L, numToD(b.Location.X));
+    else if(strcmp(k, "y") == 0) lua_pushnumber(L, numToD(b.Location.Y));
+    else if(strcmp(k, "width") == 0) lua_pushnumber(L, numToD(b.Location.Width));
+    else if(strcmp(k, "height") == 0) lua_pushnumber(L, numToD(b.Location.Height));
     else if(strcmp(k, "hidden") == 0) lua_pushboolean(L, b.Hidden);
     else lua_pushnil(L);
     return 1;
@@ -521,8 +554,8 @@ static int l_NPC_spawn(lua_State* L)
     auto& n = NPC[idx];
     n.Type = NPCID(id);
     n.DefaultType = n.Type;
-    n.Location.X = (num_t)x;
-    n.Location.Y = (num_t)y;
+    n.Location.X = dToNum(x);
+    n.Location.Y = dToNum(y);
     n.Location.Width = (num_t)NPCTraits[id].TWidth;
     n.Location.Height = (num_t)NPCTraits[id].THeight;
     n.DefaultLocationX = n.Location.X;
@@ -571,7 +604,9 @@ static int l_NPC_getIntersecting(lua_State* L)
     double y1 = luaL_checknumber(L, 2);
     double x2 = luaL_checknumber(L, 3);
     double y2 = luaL_checknumber(L, 4);
-    Location_t box = newLoc(x1, y1, x2 - x1, y2 - y1);
+    Location_t box;
+    box.X = dToNum(x1); box.Y = dToNum(y1);
+    box.Width = dToNum(x2 - x1); box.Height = dToNum(y2 - y1);
     lua_newtable(L);
     int out = 1;
     for(int i = 1; i <= numNPCs; ++i)
@@ -650,7 +685,7 @@ static int l_NPC_config(lua_State* L)
     getInt("framestyle", t.FrameStyle);
     getInt("score", t.Score);
     lua_getfield(L, 2, "speedvar");
-    if(lua_isnumber(L, -1)) t.Speedvar = (numf_t)lua_tonumber(L, -1);
+    if(lua_isnumber(L, -1)) t.Speedvar = dToNumf(lua_tonumber(L, -1));
     lua_pop(L, 1);
 
     getBool("nogravity", [&](bool v){ t.NoGravity = v; });
@@ -692,7 +727,9 @@ static int l_Block_getIntersecting(lua_State* L)
     double y1 = luaL_checknumber(L, 2);
     double x2 = luaL_checknumber(L, 3);
     double y2 = luaL_checknumber(L, 4);
-    Location_t box = newLoc(x1, y1, x2 - x1, y2 - y1);
+    Location_t box;
+    box.X = dToNum(x1); box.Y = dToNum(y1);
+    box.Width = dToNum(x2 - x1); box.Height = dToNum(y2 - y1);
     lua_newtable(L);
     int out = 1;
     for(int i = 1; i <= numBlock; ++i)
@@ -762,8 +799,8 @@ static void drawImageCommon(lua_State* L, bool sceneCoords)
     int dy = (int)y;
     if(sceneCoords)
     {
-        dx = num_t::floor(vScreen[1].CameraAddX() + (num_t)x);
-        dy = num_t::floor(vScreen[1].CameraAddY() + (num_t)y);
+        dx = num_t::floor(vScreen[1].CameraAddX() + dToNum(x));
+        dy = num_t::floor(vScreen[1].CameraAddY() + dToNum(y));
     }
     uint8_t a = (uint8_t)std::max(0, std::min(255, (int)(alpha * 255.0)));
     XRender::renderTextureBasic(dx, dy, w, h, pic, sx, sy, XTColor(255, 255, 255, a));
@@ -795,8 +832,8 @@ static int l_Graphics_drawBox(lua_State* L)
     int dy = (int)y;
     if(scene)
     {
-        dx = num_t::floor(vScreen[1].CameraAddX() + (num_t)x);
-        dy = num_t::floor(vScreen[1].CameraAddY() + (num_t)y);
+        dx = num_t::floor(vScreen[1].CameraAddX() + dToNum(x));
+        dy = num_t::floor(vScreen[1].CameraAddY() + dToNum(y));
     }
     XRender::renderRect(dx, dy, w, h, col, filled);
     return 0;
@@ -816,7 +853,8 @@ static int l_Effect_spawn(lua_State* L)
     int id = (int)luaL_checkinteger(L, 1);
     double x = luaL_checknumber(L, 2);
     double y = luaL_checknumber(L, 3);
-    NewEffect(static_cast<decltype(EFFID_SMOKE_S5)>(id), newLoc(x, y));
+    Location_t loc; loc.X = dToNum(x); loc.Y = dToNum(y);
+    NewEffect(static_cast<decltype(EFFID_SMOKE_S5)>(id), loc);
     return 0;
 }
 
@@ -830,10 +868,10 @@ static int l_Misc_log(lua_State* L)
 static int l_Camera_get(lua_State* L)
 {
     lua_newtable(L);
-    lua_pushnumber(L, -(double)vScreen[1].X); lua_setfield(L, -2, "x");
-    lua_pushnumber(L, -(double)vScreen[1].Y); lua_setfield(L, -2, "y");
-    lua_pushnumber(L, (double)vScreen[1].Width); lua_setfield(L, -2, "width");
-    lua_pushnumber(L, (double)vScreen[1].Height); lua_setfield(L, -2, "height");
+    lua_pushnumber(L, -numToD(vScreen[1].X)); lua_setfield(L, -2, "x");
+    lua_pushnumber(L, -numToD(vScreen[1].Y)); lua_setfield(L, -2, "y");
+    lua_pushnumber(L, numToD(vScreen[1].Width)); lua_setfield(L, -2, "width");
+    lua_pushnumber(L, numToD(vScreen[1].Height)); lua_setfield(L, -2, "height");
     return 1;
 }
 
