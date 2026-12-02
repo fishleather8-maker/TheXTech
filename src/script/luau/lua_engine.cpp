@@ -1274,7 +1274,12 @@ static int l_require(lua_State* L)
     std::string modName(rawName);
     for(char& c : modName) if(c == '\\') c = '/';
 
-    // 1. Check loaded cache
+    // 1. First check if module exists on disk in Episode / Level folder (so real customPowerups.lua is used!)
+    std::string found = resolveFileAny(modName + ".luau", false);
+    if(found.empty()) found = resolveFileAny(modName + ".lua", false);
+    if(found.empty()) found = resolveFileAny(modName, false);
+
+    // 2. Check loaded cache
     lua_getfield(L, LUA_REGISTRYINDEX, "_XTechLoaded");
     if(lua_isnil(L, -1))
     {
@@ -1283,13 +1288,21 @@ static int l_require(lua_State* L)
         lua_pushvalue(L, -1);
         lua_setfield(L, LUA_REGISTRYINDEX, "_XTechLoaded");
     }
-    lua_getfield(L, -1, modName.c_str());
-    if(!lua_isnil(L, -1))
+
+    if(found.empty())
     {
-        lua_remove(L, -2);
-        return 1;
+        lua_getfield(L, -1, modName.c_str());
+        if(!lua_isnil(L, -1))
+        {
+            lua_remove(L, -2);
+            return 1;
+        }
+        lua_pop(L, 1);
+        // Fallback search in global assets
+        found = resolveFileAny(modName + ".luau", true);
+        if(found.empty()) found = resolveFileAny(modName + ".lua", true);
+        if(found.empty()) found = resolveFileAny(modName, true);
     }
-    lua_pop(L, 1); // pop nil, keep _XTechLoaded on stack
 
     // 2. Try finding file on disk (unless built-in already cached during registerAPI)
     std::string found = resolveFileAny(modName + ".luau", true);
@@ -2084,13 +2097,7 @@ void onTickNPC(int npcIdx)
     {
         s_npcInited[npcIdx] = true;
         if(n.Direction == 0) n.Direction = -1;
-        // Apply default horizontal walk speed for SMBX2 items/enemies with speed setting
-        if(!cb.dontMove && (cb.hasSpeed || cb.powerup) && numToD(n.Location.SpeedX) == 0.0 && n.HoldingPlayer == 0)
-        {
-            double spd = cb.hasSpeed ? cb.speed : 1.0;
-            if(spd != 0.0)
-                n.Location.SpeedX = dToNum(1.5 * spd * n.Direction);
-        }
+
         if(cb.onInit != XTECH_NOREF)
         {
             refGet(s_L, cb.onInit);
@@ -2100,17 +2107,7 @@ void onTickNPC(int npcIdx)
         }
     }
 
-    // Keep powerup/walking NPC moving & bouncing off walls if it doesn't have custom onTick AI
-    if(!cb.dontMove && (cb.powerup || (cb.hasSpeed && cb.onTick == XTECH_NOREF)) &&
-       n.Effect == NPCEFF_NORMAL && n.HoldingPlayer == 0 && !n.Projectile)
-    {
-        double spd = cb.hasSpeed ? cb.speed : 1.0;
-        if(spd != 0.0 && numToD(n.Location.SpeedX) == 0.0)
-        {
-            n.Direction = (n.Direction >= 0) ? -1 : 1;
-            n.Location.SpeedX = dToNum(1.5 * spd * n.Direction);
-        }
-    }
+
 
     if(cb.onTick != XTECH_NOREF)
     {
