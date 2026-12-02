@@ -277,6 +277,12 @@ void TouchBonus(int A, int B)
     if(NPC[B].CantHurtPlayer == A && !(NPC[B]->IsACoin && Player[A].HoldingNPC != B && NPC[B].Killed == 0))
         return;
 
+#ifdef THEXTECH_ENABLE_LUAU
+    struct CustomBonusGuard {
+        int p, t;
+        ~CustomBonusGuard() { LuaEngine::onVanillaTouchBonusEnd(p, t); }
+    } _xtech_cbg{A, (int)NPC[B].Type};
+#endif
     int sfx_extra_item     = (Player[A].Character == 5) ? SFX_HeroHeart : SFX_GotItem;
     int sfx_grow_item      = (Player[A].Character == 5) ? SFX_HeroItem  : SFX_PlayerGrow;
     int sfx_transform_item = (Player[A].Character == 5) ? SFX_HeroItem  : SFX_Transform;

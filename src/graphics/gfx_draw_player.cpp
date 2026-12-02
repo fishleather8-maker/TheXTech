@@ -506,6 +506,9 @@ void DrawPlayer(Player_t &p, const int Z, XTColor color)
 #endif
                 int offX = pfrOffX(tx, p);
                 int offY = pfrOffY(tx, p);
+#ifdef THEXTECH_ENABLE_LUAU
+                LuaEngine::adjustCustomPlayerOffset(p, offX, offY);
+#endif
 
                 if(p.Mount == 0)
                 {

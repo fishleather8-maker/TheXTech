@@ -279,6 +279,73 @@ static bool compileAndPushChunk(lua_State* L, const std::string& path, const cha
     return true;
 }
 
+
+struct FrameOffset { int offX = 0; int offY = 0; bool valid = false; };
+struct PlayerCalib { std::unordered_map<int, FrameOffset> frames; };
+static std::vector<PlayerCalib> s_playerCalibs;
+static int s_customPowerupIniId[MAX_PLR_SLOTS] = {};
+static int s_customPowerupItemId[MAX_PLR_SLOTS] = {};
+
+static int loadPlayerIniCalib(const std::string& filename)
+{
+    std::string p = resolveFileAny(filename, true);
+    if(p.empty()) p = resolveFileAny("powerups/" + filename, true);
+    if(p.empty()) return 0;
+    Files::Data d = Files::load_file(p);
+    if(d.empty()) return 0;
+
+    s_playerCalibs.emplace_back();
+    PlayerCalib& cal = s_playerCalibs.back();
+
+    std::string text(d.c_str(), d.size());
+    size_t pos = 0;
+    int curCol = -1, curRow = -1;
+    while(pos < text.size())
+    {
+        size_t eol = text.find('\n', pos);
+        if(eol == std::string::npos) eol = text.size();
+        std::string line = text.substr(pos, eol - pos);
+        pos = eol + 1;
+        if(!line.empty() && line.back() == '\r') line.pop_back();
+        while(!line.empty() && std::isspace((unsigned char)line.front())) line.erase(line.begin());
+        while(!line.empty() && std::isspace((unsigned char)line.back())) line.pop_back();
+        if(line.empty() || line[0] == ';') continue;
+
+        if(line.front() == '[' && line.back() == ']')
+        {
+            std::string sec = line.substr(1, line.size() - 2);
+            curCol = -1; curRow = -1;
+            int c = 0, r = 0;
+            if(sscanf(sec.c_str(), "frame-%d-%d", &c, &r) == 2)
+            {
+                curCol = c; curRow = r;
+            }
+            continue;
+        }
+        if(curCol >= 0 && curRow >= 0)
+        {
+            auto eq = line.find('=');
+            if(eq == std::string::npos) continue;
+            std::string k = line.substr(0, eq);
+            std::string v = line.substr(eq + 1);
+            for(char& ch : k) ch = (char)std::tolower((unsigned char)ch);
+            while(!k.empty() && std::isspace((unsigned char)k.back())) k.pop_back();
+            while(!v.empty() && std::isspace((unsigned char)v.front())) v.erase(v.begin());
+            int key = curCol * 10 + curRow;
+            if(k == "offsetx" || k == "offset-x") { cal.frames[key].offX = std::atoi(v.c_str()); cal.frames[key].valid = true; }
+            else if(k == "offsety" || k == "offset-y") { cal.frames[key].offY = std::atoi(v.c_str()); cal.frames[key].valid = true; }
+        }
+    }
+    return (int)s_playerCalibs.size();
+}
+
+static int l_Graphics_loadPlayerIni(lua_State* L)
+{
+    const char* fn = luaL_checkstring(L, 1);
+    lua_pushinteger(L, loadPlayerIniCalib(fn));
+    return 1;
+}
+
 static void parseNpcIniFile(int id, const std::string& path)
 {
     Files::Data d = Files::load_file(path);
@@ -454,6 +521,22 @@ static int l_plr_index(lua_State* L)
     if(strcmp(k, "harm") == 0) { lua_pushcfunction(L, l_plr_harm, "harm"); return 1; }
     if(strcmp(k, "kill") == 0) { lua_pushcfunction(L, l_plr_kill, "kill"); return 1; }
     if(strcmp(k, "isOnGround") == 0) { lua_pushcfunction(L, l_plr_isOnGround, "isOnGround"); return 1; }
+    if(strcmp(k, "isGroundTouching") == 0) { lua_pushcfunction(L, l_plr_isOnGround, "isGroundTouching"); return 1; }
+    if(strcmp(k, "isClimbing") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
+        PlrHandle* u = (PlrHandle*)luaL_checkudata(LL, 1, "XTechPlayer");
+        lua_pushboolean(LL, (u->idx >= 1 && u->idx <= numPlayers && Player[u->idx].Vine > 0) ? 1 : 0);
+        return 1;
+    }, "isClimbing"); return 1; }
+    if(strcmp(k, "isDead") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
+        PlrHandle* u = (PlrHandle*)luaL_checkudata(LL, 1, "XTechPlayer");
+        lua_pushboolean(LL, (u->idx >= 1 && u->idx <= numPlayers && Player[u->idx].Dead) ? 1 : 0);
+        return 1;
+    }, "isDead"); return 1; }
+    if(strcmp(k, "isUnderwater") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
+        PlrHandle* u = (PlrHandle*)luaL_checkudata(LL, 1, "XTechPlayer");
+        lua_pushboolean(LL, (u->idx >= 1 && u->idx <= numPlayers && Player[u->idx].Wet > 0) ? 1 : 0);
+        return 1;
+    }, "isUnderwater"); return 1; }
     if(strcmp(k, "mem") == 0) { lua_pushcfunction(L, l_plr_mem, "mem"); return 1; }
     if(u->idx < 1 || u->idx > numPlayers) { lua_pushnil(L); return 1; }
     const auto& p = Player[u->idx];
@@ -815,7 +898,7 @@ static int l_Defines_index(lua_State* L)
     else if(strcmp(k, "player_walkspeed") == 0) lua_pushinteger(L, Physics.PlayerWalkSpeed);
     else if(strcmp(k, "gravity") == 0) lua_pushinteger(L, Physics.PlayerTerminalVelocity);
     else if(strcmp(k, "npc_grav") == 0) lua_pushnumber(L, numToD(Physics.NPCGravity));
-    else lua_rawget(L, 1);
+    else { lua_rawget(L, 1); if(lua_isnil(L, -1)) { lua_pop(L, 1); lua_pushnumber(L, 0); } }
     return 1;
 }
 
@@ -1212,11 +1295,14 @@ static int l_Graphics_drawBox(lua_State* L)
 
 static int l_SFX_play(lua_State* L)
 {
-    int id = lua_isnumber(L, 1) ? (int)lua_tointeger(L, 1) : 1;
+    int id = 1;
+    if(lua_isnumber(L, 1)) id = (int)lua_tointeger(L, 1);
+    else if(lua_istable(L, 1)) { lua_getfield(L, 1, "id"); if(lua_isnumber(L, -1)) id = (int)lua_tointeger(L, -1); lua_pop(L, 1); }
     int loops = (lua_gettop(L) >= 2 && lua_isnumber(L, 2)) ? (int)lua_tointeger(L, 2) : 0;
     int vol = (lua_gettop(L) >= 3 && lua_isnumber(L, 3)) ? (int)lua_tointeger(L, 3) : 128;
     PlaySound(id, loops, vol);
-    return 0;
+    lua_newtable(L);
+    return 1;
 }
 
 static int l_Effect_spawn(lua_State* L)
@@ -1226,7 +1312,12 @@ static int l_Effect_spawn(lua_State* L)
     double y = luaL_checknumber(L, 3);
     Location_t loc; loc.X = dToNum(x); loc.Y = dToNum(y);
     NewEffect(static_cast<decltype(EFFID_SMOKE_S5)>(id), loc);
-    return 0;
+    lua_newtable(L);
+    lua_pushnumber(L, x); lua_setfield(L, -2, "x");
+    lua_pushnumber(L, y); lua_setfield(L, -2, "y");
+    lua_pushnumber(L, 0); lua_setfield(L, -2, "speedX");
+    lua_pushnumber(L, 0); lua_setfield(L, -2, "speedY");
+    return 1;
 }
 
 static int l_Misc_log(lua_State* L)
@@ -1274,9 +1365,18 @@ static int l_require(lua_State* L)
     std::string modName(rawName);
     for(char& c : modName) if(c == '\\') c = '/';
 
-    // Built-in modules that must ALWAYS use the engine's rock-solid implementation
+    // Optional gameplay libs wrapped in pcall() should fail cleanly so 'not GP' stays true!
+    if(modName == "GroundPound" || modName == "anotherwalljump" || modName == "aw")
+    {
+        lua_pushstring(L, "optional module not installed");
+        lua_error(L);
+        return 0;
+    }
+
     bool forceBuiltin = (modName == "customPowerups" || modName == "customPowerup" ||
-                         modName == "npcManager" || modName == "colliders" || modName == "routine");
+                         modName == "npcManager" || modName == "colliders" ||
+                         modName == "routine" || modName == "vector" ||
+                         modName == "ext/easing" || modName == "easing");
 
     lua_getfield(L, LUA_REGISTRYINDEX, "_XTechLoaded");
     if(lua_isnil(L, -1))
@@ -1322,7 +1422,6 @@ static int l_require(lua_State* L)
 
     if(found.empty())
     {
-        // Safe recursive dummy table so missing PC modules never crash
         const char* dummyCode = "local d = {}; local mt = { __index = function() return d end, __call = function() return 0 end }; return setmetatable(d, mt)";
         size_t mbc = 0;
         char* mbcData = luau_compile(dummyCode, strlen(dummyCode), nullptr, &mbc);
@@ -1541,11 +1640,62 @@ HARM_TYPE_VANISH = 9
 HARM_TYPE_TAIL = 10
 HARM_TYPE_SWORD = 11
 
+-- Make NPC.config work BOTH as NPC.config(id, tbl) and NPC.config[id].field!
+local _npcCfgFn = NPC.config
+local _npcCfgStore = {}
+NPC.config = setmetatable({}, {
+    __call = function(_, id, tbl)
+        if id and type(tbl) == "table" then
+            _npcCfgStore[id] = _npcCfgStore[id] or {width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=1}
+            for k, v in pairs(tbl) do _npcCfgStore[id][k] = v end
+            _npcCfgFn(id, tbl)
+        end
+    end,
+    __index = function(_, id)
+        _npcCfgStore[id] = _npcCfgStore[id] or {width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=1}
+        return _npcCfgStore[id]
+    end
+})
+
+-- Safe SMBX2 globals used across Rip Lair powerups
+Animation = { spawn = Effect.spawn }
+SFX.open = function(path) return { id = 1, path = path } end
+SFX.create = function(opts) return { id = 1 } end
+Graphics.draw = function() end
+Graphics.glDraw = function() end
+Graphics.drawScreen = function() end
+Graphics.sprites = setmetatable({}, { __index = function() return setmetatable({}, { __index = function() return { img = 0, width = 32, height = 32 } end }) end })
+Misc.resolveSoundFile = Misc.resolveFile
+Misc.cheatBuffer = function() return "" end
+Misc.isPaused = function() return false end
+Misc.listFiles = function() return {} end
+Misc.listDirectories = function() return {} end
+Player.count = function() return #Player.get() end
+Player.getNearest = function(x, y)
+    local best, bestD = Player.get(1), 1e18
+    for _, p in ipairs(Player.get()) do
+        local d = (p.x - x)^2 + (p.y - y)^2
+        if d < bestD then bestD = d; best = p end
+    end
+    return best
+end
+Particles = {
+    Emitter = function()
+        local em = {}
+        setmetatable(em, { __index = function() return function() return em end end })
+        return em
+    end
+}
+Sprite = setmetatable({
+    box = function() return setmetatable({}, { __index = function() return function() end end }) end
+}, { __call = function() return setmetatable({}, { __index = function() return function() end end }) end })
+
 Cheats = { register = function() end }
 Audio = {
     playSFX = function(id) SFX.play(id) end,
     SfxPlayCh = function(_, id) SFX.play(id) end,
-    SfxOpen = function(path) return path end
+    SfxPlayObj = function(o) SFX.play(o) end,
+    SfxOpen = function(path) return { id = 1, path = path } end
 }
 Routine = {
     run = function(fn) if type(fn) == "function" then fn() end end,
@@ -1572,9 +1722,63 @@ function _XTechDispatchEvent(evt, ...)
 end
 )LUA");
 
-    // Built-in Modules registered into _XTechLoaded so require() returns them instantly
     runLuaSnippet(L, "smbx2_modules", R"LUA(
--- 1. npcManager
+-- 1. vector module
+local vector = {}
+local v_mt
+v_mt = {
+    __add = function(a, b) return vector.v2(a.x + b.x, a.y + b.y) end,
+    __sub = function(a, b) return vector.v2(a.x - b.x, a.y - b.y) end,
+    __mul = function(a, b)
+        if type(a) == "number" then return vector.v2(a * b.x, a * b.y) end
+        if type(b) == "number" then return vector.v2(a.x * b, a.y * b) end
+        return a.x * b.x + a.y * b.y
+    end,
+    __unm = function(a) return vector.v2(-a.x, -a.y) end,
+    __index = {
+        length = function(self) return math.sqrt(self.x*self.x + self.y*self.y) end,
+        sqrlength = function(self) return self.x*self.x + self.y*self.y end,
+        normalize = function(self)
+            local l = self:length()
+            if l == 0 then return vector.v2(0, 0) end
+            return vector.v2(self.x / l, self.y / l)
+        end,
+        rotate = function(self, deg)
+            local r = math.rad(deg)
+            local c, s = math.cos(r), math.sin(r)
+            return vector.v2(self.x*c - self.y*s, self.x*s + self.y*c)
+        end
+    }
+}
+function vector.v2(x, y)
+    return setmetatable({x = x or 0, y = y or 0}, v_mt)
+end
+setmetatable(vector, { __call = function(_, x, y) return vector.v2(x, y) end })
+vector.zero2 = vector.v2(0, 0)
+vector.up2 = vector.v2(0, -1)
+vector.down2 = vector.v2(0, 1)
+vector.left2 = vector.v2(-1, 0)
+vector.right2 = vector.v2(1, 0)
+
+-- 2. ext/easing module
+local easing = {
+    linear = function(t, b, c, d) return c * t / d + b end,
+    inQuad = function(t, b, c, d) t = t / d; return c * t * t + b end,
+    outQuad = function(t, b, c, d) t = t / d; return -c * t * (t - 2) + b end,
+    inOutQuad = function(t, b, c, d)
+        t = t / (d / 2)
+        if t < 1 then return c / 2 * t * t + b end
+        t = t - 1
+        return -c / 2 * (t * (t - 2) - 1) + b
+    end,
+    inCubic = function(t, b, c, d) t = t / d; return c * t * t * t + b end,
+    outCubic = function(t, b, c, d) t = t / d - 1; return c * (t * t * t + 1) + b end,
+    outSine = function(t, b, c, d) return c * math.sin(t / d * (math.pi / 2)) + b end,
+    inOutSine = function(t, b, c, d) return -c / 2 * (math.cos(math.pi * t / d) - 1) + b end
+}
+setmetatable(easing, { __index = function() return easing.linear end })
+
+-- 3. npcManager
 npcManager = {}
 function npcManager.setNpcSettings(t)
     if type(t) == "table" and t.id then
@@ -1608,18 +1812,10 @@ function npcManager.registerEvent(id, tbl, evtName, fnName)
     end
 end
 
--- 2. npcutils
+-- 4. npcutils
 local npcutils = {}
 function npcutils.getNearestPlayer(v)
-    local best = Player.get(1)
-    local bestD = 1e18
-    for _, p in ipairs(Player.get()) do
-        local dx = (p.x + p.width*0.5) - (v.x + v.width*0.5)
-        local dy = (p.y + p.height*0.5) - (v.y + v.height*0.5)
-        local d = dx*dx + dy*dy
-        if d < bestD then bestD = d; best = p end
-    end
-    return best
+    return Player.getNearest(v.x + v.width*0.5, v.y + v.height*0.5)
 end
 function npcutils.faceNearestPlayer(v)
     local p = npcutils.getNearestPlayer(v)
@@ -1631,7 +1827,7 @@ function npcutils.applyLayerMovement(v) end
 function npcutils.drawNPC(v, args) end
 function npcutils.hideLayer(name) end
 
--- 3. colliders
+-- 5. colliders
 local colliders = {}
 function colliders.Box(x, y, w, h)
     return {x=x, y=y, width=w, height=h, type="box", collide=function(self, o) return colliders.collide(self, o) end}
@@ -1647,11 +1843,15 @@ function colliders.collide(a, b)
     return a.x < b.x + b.width and a.x + a.width > b.x and a.y < b.y + b.height and a.y + a.height > b.y
 end
 
--- 4. customPowerups (SMBX2 compatible!)
+-- 6. customPowerups with INI support + Inventory reservePowerup!
 local cp = {
     _powerups = {},
     _itemToPowerup = {},
     _smallTransform = {}
+}
+
+local VANILLA_ITEM_BY_STATE = {
+    [2] = 9, [3] = 14, [4] = 34, [5] = 169, [6] = 170, [7] = 264
 }
 
 function cp.getCurrentName(p)
@@ -1675,24 +1875,43 @@ function cp.setPowerup(name, p, silent)
     if not name or name == "" then
         p.customPowerup = ""
         p.customPowerupTex = 0
+        p.customPowerupIni = 0
+        p.customPowerupItem = 0
         p.hideSprite = false
         return
     end
     local lib = cp._powerups[name]
     if not lib then return end
+
+    -- Save previous powerup into top Inventory box (HeldBonus / reservePowerup)!
+    if not silent then
+        if oldName and cp._powerups[oldName] and cp._powerups[oldName].items and cp._powerups[oldName].items[1] then
+            p.reservePowerup = cp._powerups[oldName].items[1]
+        elseif p.powerup >= 2 and VANILLA_ITEM_BY_STATE[p.powerup] then
+            p.reservePowerup = VANILLA_ITEM_BY_STATE[p.powerup]
+        end
+    end
+
     p.customPowerup = name
-    if lib.basePowerup and p.powerup < lib.basePowerup then
-        p.powerup = lib.basePowerup
-    elseif lib.basePowerup then
+    p.customPowerupItem = (lib.items and lib.items[1]) or 0
+    if lib.basePowerup then
         p.powerup = lib.basePowerup
     elseif p.powerup < 2 then
         p.powerup = 2
     end
+
     local tex = 0
     if type(lib.spritesheets) == "table" then
         tex = lib.spritesheets[p.character] or lib.spritesheets[1] or 0
     end
     p.customPowerupTex = tex
+
+    local iniId = 0
+    if type(lib.iniFiles) == "table" then
+        iniId = lib.iniFiles[p.character] or lib.iniFiles[1] or 0
+    end
+    p.customPowerupIni = (type(iniId) == "number") and iniId or 0
+
     if type(lib.onEnable) == "function" then
         lib.onEnable(p, silent)
     end
@@ -1714,7 +1933,7 @@ function cp.addPowerup(name, libPath, items)
         if not filename then return 0 end
         local lower = string.lower(filename)
         if string.sub(lower, -4) == ".ini" then
-            return filename
+            return Graphics.loadPlayerIni(filename)
         end
         local id = Graphics.loadImageResolved(filename)
         if id == 0 then id = Graphics.loadImageResolved("powerups/" .. filename) end
@@ -1749,7 +1968,6 @@ function cp.addWithLibrary(libPath, items)
     return cp.addPowerup(libPath, libPath, items)
 end
 
--- Internal hooks for customPowerups lifecycle
 function _XTechPowerupsTick()
     for _, p in ipairs(Player.get()) do
         local name = cp.getCurrentName(p)
@@ -1757,6 +1975,10 @@ function _XTechPowerupsTick()
             local lib = cp._powerups[name]
             if type(lib.spritesheets) == "table" then
                 p.customPowerupTex = lib.spritesheets[p.character] or lib.spritesheets[1] or 0
+            end
+            if type(lib.iniFiles) == "table" then
+                local iniId = lib.iniFiles[p.character] or lib.iniFiles[1] or 0
+                p.customPowerupIni = (type(iniId) == "number") and iniId or 0
             end
             if type(lib.onTickPowerup) == "function" then
                 lib.onTickPowerup(p)
@@ -1801,12 +2023,22 @@ function _XTechPowerupsHurt(p)
     return false
 end
 
+function _XTechClearPowerupToInventory(p)
+    local name = cp.getCurrentName(p)
+    if name and cp._powerups[name] then
+        local oldItem = p.customPowerupItem
+        cp.setPowerup("", p, true)
+        if oldItem and oldItem > 0 then
+            p.reservePowerup = oldItem
+        end
+    end
+end
+
 registerEvent({ fn = _XTechPowerupsTick }, "onTick", "fn")
 registerEvent({ fn = _XTechPowerupsTickEnd }, "onTickEnd", "fn")
 registerEvent({ fn = _XTechPowerupsDraw }, "onDraw", "fn")
 registerEvent({ fn = _XTechPowerupsHurt }, "onPlayerHurt", "fn")
 
--- Put built-in modules into require cache
 package = package or { loaded = {} }
 package.loaded = package.loaded or {}
 local mods = {
@@ -1816,7 +2048,10 @@ local mods = {
     ["colliders"] = colliders,
     ["customPowerups"] = cp,
     ["customPowerup"] = cp,
-    ["routine"] = Routine
+    ["routine"] = Routine,
+    ["vector"] = vector,
+    ["ext/easing"] = easing,
+    ["easing"] = easing
 }
 _XTechBuiltinMods = mods
 )LUA");
@@ -1938,6 +2173,7 @@ void unload()
     s_tickCount = 0;
     s_npcCallbacks.clear();
     s_images.clear();
+    s_playerCalibs.clear();
     s_imageCache.clear();
     for(int i = 0; i < MAX_PLR_SLOTS; ++i)
     {
@@ -2028,6 +2264,8 @@ void onTick()
         {
             s_customPowerup[i].clear();
             s_customPowerupTexId[i] = 0;
+        s_customPowerupIniId[i] = 0;
+        s_customPowerupItemId[i] = 0;
             s_hideSprite[i] = false;
         }
         return;
@@ -2046,6 +2284,8 @@ void onTick()
         {
             s_customPowerup[i].clear();
             s_customPowerupTexId[i] = 0;
+        s_customPowerupIniId[i] = 0;
+        s_customPowerupItemId[i] = 0;
             s_hideSprite[i] = false;
         }
     }
@@ -2326,6 +2566,57 @@ bool onDrawPlayer(Player_t& p, int Z, int sX, int sY, XTColor color)
         lua_pop(s_L, 1);
 
     return skipVanilla;
+}
+
+
+void adjustCustomPlayerOffset(Player_t& p, int& offX, int& offY)
+{
+    int plrIdx = 1;
+    for(int i = 1; i <= numPlayers; ++i)
+    {
+        if(&Player[i] == &p) { plrIdx = i; break; }
+    }
+    int slot = (plrIdx < MAX_PLR_SLOTS) ? plrIdx : 0;
+    int iniId = s_customPowerupIniId[slot];
+    if(iniId < 1 || iniId > (int)s_playerCalibs.size()) return;
+    const auto& cal = s_playerCalibs[iniId - 1];
+    int cell = (int)(p.Frame * p.Direction + 49);
+    int col = cell / 10;
+    int row = cell % 10;
+    int key = col * 10 + row;
+    auto it = cal.frames.find(key);
+    if(it != cal.frames.end() && it->second.valid)
+    {
+        offX = -it->second.offX;
+        offY = -it->second.offY;
+    }
+}
+
+void onVanillaTouchBonusEnd(int plrIdx, int npcType)
+{
+    if(!s_L || plrIdx < 1 || plrIdx > numPlayers) return;
+    int slot = (plrIdx < MAX_PLR_SLOTS) ? plrIdx : 0;
+    if(s_customPowerup[slot].empty()) return;
+
+    // Only clear custom powerup if player collected a transforming vanilla powerup!
+    bool isTransformPowerup = (
+        npcType == NPCID_FIRE_POWER_S3 || npcType == NPCID_FIRE_POWER_S1 || npcType == NPCID_FIRE_POWER_S4 ||
+        npcType == NPCID_LEAF_POWER || npcType == NPCID_STATUE_POWER || npcType == NPCID_HEAVY_POWER ||
+        npcType == NPCID_ICE_POWER_S3 || npcType == NPCID_ICE_POWER_S4 ||
+        npcType == NPCID_AQUATIC_POWER || npcType == NPCID_POLAR_POWER ||
+        npcType == NPCID_CYCLONE_POWER || npcType == NPCID_SHELL_POWER || npcType == NPCID_TINY_POWER
+    );
+    if(!isTransformPowerup) return;
+
+    lua_getglobal(s_L, "_XTechClearPowerupToInventory");
+    if(lua_isfunction(s_L, -1))
+    {
+        pushPlayer(s_L, plrIdx);
+        if(lua_pcall(s_L, 1, 0, 0) != 0)
+            reportError(s_L, "clearPowerup");
+    }
+    else
+        lua_pop(s_L, 1);
 }
 
 } // namespace LuaEngine
