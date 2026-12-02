@@ -2319,6 +2319,9 @@ registerEvent({ fn = _XTechPowerupsHurt }, "onPlayerHurt", "fn")
 
 package = package or { loaded = {} }
 package.loaded = package.loaded or {}
+Colliders = colliders
+for i = 1, 1000 do NPC.HITTABLE[i] = i end
+
 local mods = {
     ["npcManager"] = npcManager,
     ["npcs/npcutils"] = npcutils,
