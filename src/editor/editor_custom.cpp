@@ -1627,6 +1627,7 @@ void Load(XTechTranslate* translate)
             }
         };
         addRange(firstCustomNPCType, 352, "custom_lua");
+        addRange(691, 750, "smbx2_pre");
         addRange(751, 910, "smbx2_lua");
     }
 

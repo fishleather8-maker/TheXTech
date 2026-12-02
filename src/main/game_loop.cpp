@@ -383,6 +383,9 @@ resume_UpdatePlayer:
         g_microStats.start_task(MicroStats::Player);
         if(UpdatePlayer())
             return;
+#ifdef THEXTECH_ENABLE_LUAU
+        LuaEngine::onTickEnd();
+#endif
 
         speedRun_tick();
         // UpdateGraphics() now calls start_task internally

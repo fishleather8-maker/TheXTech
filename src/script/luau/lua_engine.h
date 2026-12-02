@@ -4,12 +4,14 @@
 
 struct Player_t;
 struct XTColor;
+class StdPicture;
 
 namespace LuaEngine
 {
     void onLevelLoad();
     void unload();
     void onTick();
+    void onTickEnd();
     void onDraw();
     void onTickNPC(int npcIdx);
     bool onTouchNPC(int npcIdx, int plrIdx);
@@ -17,6 +19,7 @@ namespace LuaEngine
     void onKillNPC(int npcIdx, int reason);
     bool onPlayerHurt(int plrIdx);
     bool onDrawPlayer(Player_t& p, int Z, int sX, int sY, XTColor color);
+    StdPicture* getCustomPlayerTexture(Player_t& p);
 }
 
 #endif

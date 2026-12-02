@@ -498,7 +498,12 @@ void DrawPlayer(Player_t &p, const int Z, XTColor color)
 #endif
             else if(p.Character >= 1 && p.Character <= 5) // draw player
             {
+#ifdef THEXTECH_ENABLE_LUAU
+                StdPicture* custom_tx = LuaEngine::getCustomPlayerTexture(p);
+                StdPicture& tx = (custom_tx && custom_tx->inited) ? *custom_tx : (*s_char_tex[p.Character - 1])[p.State];
+#else
                 StdPicture& tx = (*s_char_tex[p.Character - 1])[p.State];
+#endif
                 int offX = pfrOffX(tx, p);
                 int offY = pfrOffY(tx, p);
 
