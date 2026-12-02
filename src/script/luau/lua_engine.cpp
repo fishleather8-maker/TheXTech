@@ -1305,7 +1305,7 @@ static int l_require(lua_State* L)
     }
 
     // 2. Try finding file on disk (unless built-in already cached during registerAPI)
-    std::string found = resolveFileAny(modName + ".luau", true);
+    found = resolveFileAny(modName + ".luau", true);
     if(found.empty()) found = resolveFileAny(modName + ".lua", true);
     if(found.empty()) found = resolveFileAny(modName, true);
 
