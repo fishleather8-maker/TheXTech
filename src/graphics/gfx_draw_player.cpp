@@ -21,6 +21,9 @@
 #include <array>
 
 #include "globals.h"
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include "graphics.h"
 #include "collision.h"
 #include "core/render.h"
@@ -488,6 +491,11 @@ void DrawPlayer(Player_t &p, const int Z, XTColor color)
 //                    }
                 }
             }
+#ifdef THEXTECH_ENABLE_LUAU
+            else if(p.Character >= 1 && p.Character <= 5 && LuaEngine::onDrawPlayer(p, Z, sX, sY, s))
+            {
+            }
+#endif
             else if(p.Character >= 1 && p.Character <= 5) // draw player
             {
                 StdPicture& tx = (*s_char_tex[p.Character - 1])[p.State];

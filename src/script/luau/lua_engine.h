@@ -1,0 +1,22 @@
+#pragma once
+#ifndef THEXTECH_LUA_ENGINE_H
+#define THEXTECH_LUA_ENGINE_H
+
+struct Player_t;
+struct XTColor;
+
+namespace LuaEngine
+{
+    void onLevelLoad();
+    void unload();
+    void onTick();
+    void onDraw();
+    void onTickNPC(int npcIdx);
+    bool onTouchNPC(int npcIdx, int plrIdx);
+    bool onHarmNPC(int npcIdx, int reason, int culprit);
+    void onKillNPC(int npcIdx, int reason);
+    bool onPlayerHurt(int plrIdx);
+    bool onDrawPlayer(Player_t& p, int Z, int sX, int sY, XTColor color);
+}
+
+#endif

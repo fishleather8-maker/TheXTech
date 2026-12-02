@@ -20,6 +20,9 @@
 
 #include "globals.h"
 
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include "player.h"
 #include "npc.h"
 #include "npc_id.h"
@@ -513,6 +516,10 @@ void PlayerNPCLogic(int A, bool& tempSpring, bool& tempShell, int& MessageNPC, c
 #endif
                             else
                             {
+#ifdef THEXTECH_ENABLE_LUAU
+                                if(LuaEngine::onTouchNPC(B, A))
+                                    continue;
+#endif
                                 if(NPC[B]->IsABonus) // Bonus
                                     TouchBonus(A, B);
                                 else if(Player[A].Rolling && Player[A].State == PLR_STATE_SHELL)

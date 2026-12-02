@@ -25,6 +25,9 @@
 
 #include "sdl_proxy/sdl_stdinc.h"
 
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include "globals.h"
 #include "player.h"
 #include "player/player_effect.h"
@@ -914,6 +917,10 @@ void PlayerHurt(const int A)
 
     if(p.Dead || p.TimeToLive > 0 || p.Stoned || p.Immune > 0 || p.Effect > 0)
         return;
+#ifdef THEXTECH_ENABLE_LUAU
+    if(LuaEngine::onPlayerHurt(A))
+        return;
+#endif
 
 //    if(nPlay.Online) // netplay stuffs
 //    {

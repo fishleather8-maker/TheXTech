@@ -3098,6 +3098,15 @@ void SetupVars()
     Points[11] = 2;
     Points[12] = 3;
     Points[13] = 5;
+    for(int A = firstCustomNPCType; A <= maxNPCType; ++A)
+    {
+        NPCTraits[A].TWidth = 32;
+        NPCTraits[A].THeight = 32;
+        NPCTraits[A].TFrames = 1;
+        NPCTraits[A].FrameSpeed = 8;
+        NPCTraits[A].FrameStyle = 0;
+        NPCTraits[A].Speedvar = 1;
+    }
     For(A, 1, maxNPCType)
     {
         if(NPCTraits[A].IsFish)

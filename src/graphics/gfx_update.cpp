@@ -19,6 +19,9 @@
  */
 
 #include "screen.h"
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include "sdl_proxy/sdl_stdinc.h"
 
 #include <sorting/pdqsort.h>
@@ -3019,6 +3022,10 @@ void UpdateGraphicsScreen(Screen_t& screen)
             {
 #ifdef THEXTECH_ENABLE_LUNA_AUTOCODE
                 lunaRenderHud(Z);
+#endif
+#ifdef THEXTECH_ENABLE_LUAU
+                if(Z == 1)
+                    LuaEngine::onDraw();
 #endif
 
                 // this is LunaScript's way of disabling the original SMBX HUD, so it shouldn't affect the Luna HUD

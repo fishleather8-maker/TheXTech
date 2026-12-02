@@ -32,6 +32,9 @@
 
 #if defined(__16M__) && !defined(__CALICO__)
 #include "core/16m/sound_stream_16m.h"
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #endif
 
 #include "../globals.h"
@@ -353,6 +356,10 @@ resume_IntroEvents:
         if(MagicHand)
             UpdateEditor();
 
+#ifdef THEXTECH_ENABLE_LUAU
+        if(g_gameLoopInterrupt.site == GameLoopInterrupt::None)
+            LuaEngine::onTick();
+#endif
         ClearTriggeredEvents();
         UpdateLayers(); // layers before/after npcs
 

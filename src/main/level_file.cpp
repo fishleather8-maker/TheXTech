@@ -87,6 +87,7 @@
 
 #ifdef THEXTECH_ENABLE_LUAU
 #    include "script/luau/test.h"
+#    include "script/luau/lua_engine.h"
 #endif
 
 
@@ -1399,6 +1400,7 @@ void OpenLevelDataPost()
 
 #ifdef THEXTECH_ENABLE_LUAU
     load_test_script();
+    LuaEngine::onLevelLoad();
 #endif
 
     IsEpisodeIntro = (StartLevel == FileNameFull);

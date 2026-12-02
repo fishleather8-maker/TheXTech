@@ -19,6 +19,9 @@
  */
 
 #include "../globals.h"
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include "../npc.h"
 #include "blk_id.h"
 #include "../npc_id.h"
@@ -68,6 +71,10 @@ static void s_makeSparkles(const NPC_t& npc, int speed_random, int speed_mult)
 
 bool KillNPC(int A, int B)
 {
+#ifdef THEXTECH_ENABLE_LUAU
+    if(g_gameLoopInterrupt.site == GameLoopInterrupt::None)
+        LuaEngine::onKillNPC(A, B);
+#endif
     // ------+  KILL CODES  +-------
     // B = 1      Jumped on by a player (or kicked)
     // B = 2      Hit by a shaking block

@@ -1198,6 +1198,7 @@ if(THEXTECH_ENABLE_LUAU)
     target_compile_definitions(A2XT_Int INTERFACE -DTHEXTECH_ENABLE_LUAU)
     list(APPEND THEXTECH_SRC
         src/script/luau/test.cpp
+        src/script/luau/lua_engine.cpp
     )
 endif()
 

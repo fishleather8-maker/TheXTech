@@ -25,6 +25,9 @@
 
 #include "sdl_proxy/sdl_stdinc.h"
 
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include "../globals.h"
 #include "../npc.h"
 #include "player.h"
@@ -1626,6 +1629,9 @@ interrupt_Activation:
 
                 // Special Code for things that work while held
                 NPCSpecialMaybeHeld(A);
+#ifdef THEXTECH_ENABLE_LUAU
+                LuaEngine::onTickNPC(A);
+#endif
 
 
                 // If FreezeNPCs = True Then

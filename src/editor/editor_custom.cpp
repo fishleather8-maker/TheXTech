@@ -1606,6 +1606,25 @@ void Load(XTechTranslate* translate)
     }
 
 
+    // Register Custom Lua NPCs (313..412) in Editor
+    {
+        uint8_t custom_cat = npc_families.empty() ? 0 : npc_families.back().category;
+        for(int start_id = firstCustomNPCType, part = 1; start_id <= maxNPCType; start_id += 20, ++part)
+        {
+            int end_id = std::min(start_id + 19, maxNPCType);
+            npc_families.emplace_back();
+            ItemFamily& cf = npc_families.back();
+            cf.name = fmt::sprintf_ne("Custom Lua %d", part);
+            cf.category = custom_cat;
+            cf.icon = (int16_t)start_id;
+            cf.is_misc = false;
+            for(int id = start_id; id <= end_id; ++id)
+                cf.types.emplace_back(id);
+            cf.make_layout_pods();
+            npc_family_keys.push_back(fmt::sprintf_ne("custom_lua_%d", part));
+        }
+    }
+
     // process NPCs
     if(!npc_families.empty())
         loaded++;

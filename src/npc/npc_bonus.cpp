@@ -19,6 +19,9 @@
  */
 
 #include "../globals.h"
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include "../npc.h"
 #include "../npc_id.h"
 #include "../eff_id.h"
@@ -259,6 +262,10 @@ static void s_TinyToSmall(int A)
 
 void TouchBonus(int A, int B)
 {
+#ifdef THEXTECH_ENABLE_LUAU
+    if(LuaEngine::onTouchNPC(B, A))
+        return;
+#endif
     // INCORRECT NOTE: the only way to reach this code in SMBX 1.3 when Player[A].Effect is not PLREFF_NORMAL is if NPC[B]->IsACoin is true and NPC[B] is on Char4's boomerang
     // NOTE: this is not true. It can also be reached if two bonuses are touched in the same frame.
 

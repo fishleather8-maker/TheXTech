@@ -20,6 +20,9 @@
 
 #include "config.h"
 
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include "../globals.h"
 #include "../npc.h"
 #include "../sound.h"
@@ -80,6 +83,10 @@ void NPCHit(int A, int B, int C)
     // B = 9      Fell of a cliff
     // B = 10     Link stab
     // Frost Bolt check
+#ifdef THEXTECH_ENABLE_LUAU
+    if(LuaEngine::onHarmNPC(A, B, C))
+        return;
+#endif
     if(B == 3 && NPC[A].Type != NPCID_ICE_CUBE && NPC[A].Type != NPCID_PLR_ICEBALL)
     {
         if(NPC[C].Type == NPCID_PLR_ICEBALL && NPC[A].Location.Width > 8 && NPC[A].Location.Height > 8)
