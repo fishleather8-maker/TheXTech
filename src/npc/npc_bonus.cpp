@@ -284,12 +284,24 @@ void TouchBonus(int A, int B)
     extern std::string _xtech_get_custom_powerup(int slot);
     extern int _xtech_get_custom_item(int slot);
     extern void _xtech_clear_custom(int slot);
-    if(!_xtech_get_custom_powerup(_cb_slot).empty())
+
+    // ONLY transform player & save to inventory if this is a REAL TRANSFORMING POWERUP, NEVER for coins!
+    int _bType = (int)NPC[B].Type;
+    bool _isTransformPowerup = (
+        _bType == NPCID_POWER_S3 || _bType == NPCID_POWER_S1 || _bType == NPCID_POWER_S4 || _bType == NPCID_POWER_S2 || _bType == NPCID_POWER_S5 ||
+        _bType == NPCID_FIRE_POWER_S3 || _bType == NPCID_FIRE_POWER_S1 || _bType == NPCID_FIRE_POWER_S4 ||
+        _bType == NPCID_LEAF_POWER || _bType == NPCID_STATUE_POWER || _bType == NPCID_HEAVY_POWER ||
+        _bType == NPCID_ICE_POWER_S3 || _bType == NPCID_ICE_POWER_S4 ||
+        _bType == NPCID_AQUATIC_POWER || _bType == NPCID_POLAR_POWER ||
+        _bType == NPCID_CYCLONE_POWER || _bType == NPCID_SHELL_POWER || _bType == NPCID_TINY_POWER
+    );
+
+    if(_isTransformPowerup && !_xtech_get_custom_powerup(_cb_slot).empty())
     {
         _had_custom = true;
         _custom_saved_item = _xtech_get_custom_item(_cb_slot);
         _xtech_clear_custom(_cb_slot);
-        Player[A].State = 1; // temporarily small so vanilla bonus transforms player to new state!
+        Player[A].State = 1; // temporarily small so vanilla powerup transforms player to new state!
     }
     struct CustomBonusGuard {
         int p, saved_item;

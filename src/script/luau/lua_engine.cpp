@@ -478,8 +478,13 @@ static int l_plr_eq(lua_State* L)
 
 static int l_npc_eq(lua_State* L)
 {
-    NpcHandle* a = (NpcHandle*)luaL_checkudata(L, 1, "XTechNPC");
-    NpcHandle* b = (NpcHandle*)luaL_checkudata(L, 2, "XTechNPC");
+    if(!lua_isuserdata(L, 1) || !lua_isuserdata(L, 2))
+    {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    NpcHandle* a = (NpcHandle*)lua_touserdata(L, 1);
+    NpcHandle* b = (NpcHandle*)lua_touserdata(L, 2);
     lua_pushboolean(L, (a && b && a->idx == b->idx) ? 1 : 0);
     return 1;
 }
@@ -2313,6 +2318,16 @@ function _XTechPowerupsTick()
             if type(lib.iniFiles) == "table" then
                 local iniId = lib.iniFiles[p.character] or lib.iniFiles[1] or 0
                 p.customPowerupIni = (type(iniId) == "number") and iniId or 0
+            end
+            -- Auto-clean dead/despawned projectiles so throwing NEVER gets stuck!
+            if p.data and p.data.boomerangFlower and type(p.data.boomerangFlower.thrownBoomerangs) == "table" then
+                local tb = p.data.boomerangFlower.thrownBoomerangs
+                for i = #tb, 1, -1 do
+                    local bnpc = tb[i]
+                    if not bnpc or not bnpc.isValid or bnpc.killed ~= 0 or bnpc.despawnTimer <= 0 then
+                        table.remove(tb, i)
+                    end
+                end
             end
             if type(lib.onTickPowerup) == "function" then
                 lib.onTickPowerup(p)
