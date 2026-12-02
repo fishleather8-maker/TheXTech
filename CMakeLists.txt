@@ -762,11 +762,14 @@ endif()
 
 if(THEXTECH_ENABLE_LUAU)
     message("== Building Luau... but it doesn't do anything! ==")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fPIC")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fPIC")
+    add_compile_options(-fPIC)
     add_subdirectory(3rdparty/luau EXCLUDE_FROM_ALL)
     if("${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang" OR "${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU")
-        target_compile_options(Luau.Compiler PRIVATE "-w")
-        target_compile_options(Luau.Ast PRIVATE "-w")
-        target_compile_options(Luau.VM PRIVATE "-w")
+        target_compile_options(Luau.Compiler PRIVATE "-w" "-fPIC")
+        target_compile_options(Luau.Ast PRIVATE "-w" "-fPIC")
+        target_compile_options(Luau.VM PRIVATE "-w" "-fPIC")
     elseif("${CMAKE_CXX_COMPILER_ID}" STREQUAL "MSVC")
         target_compile_options(Luau.Compiler PRIVATE /wd4100) # unreferenced formal parameter
         target_compile_options(Luau.Ast PRIVATE /wd4100) # unreferenced formal parameter
