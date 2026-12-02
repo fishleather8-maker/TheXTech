@@ -229,6 +229,22 @@ static void ensureGlobalDirsCached()
 static std::string resolveFileAny(const std::string& relPath, bool checkGlobalAssets = true)
 {
     if(relPath.empty()) return "";
+
+    // Handle subdirectories (like powerups/file.ini) by splitting and scanning subfolder with DirListCI
+    auto slash = relPath.find('/');
+    if(slash != std::string::npos)
+    {
+        std::string sub = relPath.substr(0, slash + 1);
+        std::string fn = relPath.substr(slash + 1);
+        DirListCI d;
+        d.setCurDir(g_dirCustom.getCurDir() + sub);
+        std::string p = d.resolveFileCaseExistsAbs(fn);
+        if(!p.empty()) return p;
+        d.setCurDir(g_dirEpisode.getCurDir() + sub);
+        p = d.resolveFileCaseExistsAbs(fn);
+        if(!p.empty()) return p;
+    }
+
     std::string p = g_dirCustom.resolveFileCaseExistsAbs(relPath);
     if(!p.empty()) return p;
     p = g_dirEpisode.resolveFileCaseExistsAbs(relPath);
@@ -1472,7 +1488,7 @@ static int l_Effect_spawn(lua_State* L)
         x = lua_tonumber(L, 2);
         y = lua_tonumber(L, 3);
     }
-    else // table or userdata: read .x and .y!
+    else
     {
         lua_getfield(L, 2, "x");
         if(lua_isnumber(L, -1)) x = lua_tonumber(L, -1);
@@ -2253,6 +2269,9 @@ function cp.addPowerup(name, libPath, items)
     if type(lib.onInitPowerupLib) == "function" then
         lib.onInitPowerupLib()
     end
+    if type(lib.onInitAPI) == "function" then
+        lib.onInitAPI()
+    end
 
     cp._powerups[name] = lib
 
@@ -2262,7 +2281,9 @@ function cp.addPowerup(name, libPath, items)
         NPC.register(itemID, {
             onTouch = function(v, p)
                 if p.forcedState ~= 0 or p.deathTimer > 0 then return true end
+                p.customPowerupItem = v.id
                 cp.setPowerup(name, p, false)
+                p.customPowerupItem = v.id
                 _XTechDispatchEvent("onPostNPCCollect", v, p)
                 local snd = (type(lib.collectSounds) == "table" and lib.collectSounds.upgrade) or 6
                 SFX.play(snd)
@@ -2946,8 +2967,7 @@ void adjustCustomPlayerOffset(Player_t& p, int& offX, int& offY)
     if(it != cal.frames.end() && it->second.valid)
     {
         offX = -it->second.offX;
-        int frameH = p.Duck ? (cal.height_duck > 0 ? cal.height_duck : 30) : (cal.height > 0 ? cal.height : 60);
-        offY = (int)numToD(p.Location.Height) - (it->second.offY + frameH);
+        offY = -it->second.offY;
     }
 }
 
