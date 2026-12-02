@@ -1721,17 +1721,72 @@ static void registerAPI(lua_State* L)
 
     // SMBX2 Constants + Global Event Bus + Built-in Modules (npcManager, npcutils, customPowerups, colliders, routine)
     runLuaSnippet(L, "smbx2_constants", R"LUA(
+CHARACTER_MARIO = 1
+CHARACTER_LUIGI = 2
+CHARACTER_PEACH = 3
+CHARACTER_TOAD = 4
+CHARACTER_LINK = 5
+
+PLAYER_SMALL = 1
+PLAYER_BIG = 2
+PLAYER_FIRE = 3
+PLAYER_FIREFLOWER = 3
+PLAYER_LEAF = 4
+PLAYER_TANOOKI = 5
+PLAYER_HAMMER = 6
+PLAYER_ICE = 7
 
 DIR_LEFT = -1
 DIR_RIGHT = 1
-PLAYER_FIRE = 3
+
+MOUNT_NONE = 0
+MOUNT_BOOT = 1
+MOUNT_CLOWNCAR = 2
+MOUNT_YOSHI = 3
+
+FIELD_BYTE = 1
+FIELD_WORD = 2
+FIELD_DWORD = 3
+FIELD_FLOAT = 4
+FIELD_DFLOAT = 5
+FIELD_BOOL = 6
+FIELD_STRING = 7
+
+KEYS_UP = false
 KEYS_UNPRESSED = false
+KEYS_PRESSED = 1
+KEYS_DOWN = true
+KEYS_RELEASED = false
+
 FORCEDSTATE_PIPE = 3
 FORCEDSTATE_DOOR = 7
 LEVEL_WIN_TYPE_NONE = 0
 
-Level = Level or {}
-function Level.endState() return 0 end
+SCORE_10 = 1
+SCORE_100 = 2
+SCORE_200 = 3
+SCORE_400 = 4
+SCORE_800 = 5
+SCORE_1000 = 6
+SCORE_2000 = 7
+SCORE_4000 = 8
+SCORE_8000 = 9
+SCORE_1UP = 10
+SCORE_2UP = 11
+SCORE_3UP = 12
+SCORE_5UP = 13
+
+HARM_TYPE_JUMP = 1
+HARM_TYPE_FROMBELOW = 2
+HARM_TYPE_NPC = 3
+HARM_TYPE_PROJECTILE_USED = 4
+HARM_TYPE_HELD = 5
+HARM_TYPE_LAVA = 6
+HARM_TYPE_SPINJUMP = 8
+HARM_TYPE_OFFSCREEN = 9
+HARM_TYPE_VANISH = 9
+HARM_TYPE_TAIL = 10
+HARM_TYPE_SWORD = 11
 
 function table.map(t)
     local out = {}
@@ -1757,16 +1812,87 @@ RNG = {
     end
 }
 
-local _origCheatsGet = Cheats.get
-function Cheats.get(name)
-    return { active = false }
+Level = Level or {}
+function Level.endState() return 0 end
+
+Cheats = {
+    register = function() end,
+    get = function() return { active = false } end
+}
+
+Audio = {
+    playSFX = function(id) SFX.play(id) end,
+    SfxPlayCh = function(_, id) SFX.play(id) end,
+    SfxPlayObj = function(o) SFX.play(o) end,
+    SfxOpen = function(path) return { id = 1, path = path } end
+}
+
+Routine = {
+    run = function(fn) if type(fn) == "function" then fn() end end,
+    waitFrames = function() end,
+    wait = function() end
+}
+
+Animation = { spawn = Effect.spawn }
+SFX.open = function(path) return { id = 1, path = path } end
+SFX.create = function() return { id = 1 } end
+
+Graphics.draw = function() end
+Graphics.glDraw = function() end
+Graphics.drawScreen = function() end
+Graphics.sprites = setmetatable({}, {
+    __index = function()
+        return setmetatable({}, {
+            __index = function() return { img = 0, width = 32, height = 32 } end
+        })
+    end
+})
+
+Misc.resolveSoundFile = Misc.resolveFile
+Misc.cheatBuffer = function() return "" end
+Misc.isPaused = function() return false end
+Misc.listFiles = function() return {} end
+Misc.listDirectories = function() return {} end
+
+Player.count = function() return #Player.get() end
+Player.getNearest = function(x, y)
+    local best, bestD = Player.get(1), 1e18
+    for _, p in ipairs(Player.get()) do
+        local d = (p.x - x)^2 + (p.y - y)^2
+        if d < bestD then bestD = d; best = p end
+    end
+    return best
 end
+
+Particles = {
+    Emitter = function()
+        local em = {}
+        setmetatable(em, { __index = function() return function() return em end end })
+        return em
+    end
+}
 
 Block.config = setmetatable({}, {
     __index = function(_, id)
         local smash = (id == 4 or id == 60 or id == 90 or id == 188 or id == 226 or id == 293) and 3 or 0
         local bump = (id == 5 or id == 8 or id == 88 or id == 193)
         return { bumpable = bump, smashable = smash }
+    end
+})
+
+local _npcCfgFn = NPC.config
+local _npcCfgStore = {}
+NPC.config = setmetatable({}, {
+    __call = function(_, id, tbl)
+        if id and type(tbl) == "table" then
+            _npcCfgStore[id] = _npcCfgStore[id] or {width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=1}
+            for k, v in pairs(tbl) do _npcCfgStore[id][k] = v end
+            _npcCfgFn(id, tbl)
+        end
+    end,
+    __index = function(_, id)
+        _npcCfgStore[id] = _npcCfgStore[id] or {width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=1}
+        return _npcCfgStore[id]
     end
 })
 
@@ -1785,12 +1911,11 @@ function NPC.iterate(ids)
     local i = 0
     return function()
         i = i + 1
-        return i <= #list and i or nil, list[i]
+        if i <= #list then return i, list[i] end
     end
 end
 NPC.HITTABLE = {}
 
--- Real Sprite drawing implementation (draws follower clouds & custom NPC sprites!)
 local _SpriteMT = {}
 _SpriteMT.__index = _SpriteMT
 function _SpriteMT:draw(args)
@@ -1835,127 +1960,6 @@ Sprite = setmetatable({
     end
 })
 
-CHARACTER_MARIO = 1
-CHARACTER_LUIGI = 2
-CHARACTER_PEACH = 3
-CHARACTER_TOAD = 4
-CHARACTER_LINK = 5
-
-PLAYER_SMALL = 1
-PLAYER_BIG = 2
-PLAYER_FIREFLOWER = 3
-PLAYER_LEAF = 4
-PLAYER_TANOOKI = 5
-PLAYER_HAMMER = 6
-PLAYER_ICE = 7
-
-MOUNT_NONE = 0
-MOUNT_BOOT = 1
-MOUNT_CLOWNCAR = 2
-MOUNT_YOSHI = 3
-
-FIELD_BYTE = 1
-FIELD_WORD = 2
-FIELD_DWORD = 3
-FIELD_FLOAT = 4
-FIELD_DFLOAT = 5
-FIELD_BOOL = 6
-FIELD_STRING = 7
-
-KEYS_UP = false
-KEYS_PRESSED = 1
-KEYS_DOWN = true
-KEYS_RELEASED = false
-
-SCORE_10 = 1
-SCORE_100 = 2
-SCORE_200 = 3
-SCORE_400 = 4
-SCORE_800 = 5
-SCORE_1000 = 6
-SCORE_2000 = 7
-SCORE_4000 = 8
-SCORE_8000 = 9
-SCORE_1UP = 10
-SCORE_2UP = 11
-SCORE_3UP = 12
-SCORE_5UP = 13
-
-HARM_TYPE_JUMP = 1
-HARM_TYPE_FROMBELOW = 2
-HARM_TYPE_NPC = 3
-HARM_TYPE_PROJECTILE_USED = 4
-HARM_TYPE_HELD = 5
-HARM_TYPE_LAVA = 6
-HARM_TYPE_SPINJUMP = 8
-HARM_TYPE_OFFSCREEN = 9
-HARM_TYPE_VANISH = 9
-HARM_TYPE_TAIL = 10
-HARM_TYPE_SWORD = 11
-
--- Make NPC.config work BOTH as NPC.config(id, tbl) and NPC.config[id].field!
-local _npcCfgFn = NPC.config
-local _npcCfgStore = {}
-NPC.config = setmetatable({}, {
-    __call = function(_, id, tbl)
-        if id and type(tbl) == "table" then
-            _npcCfgStore[id] = _npcCfgStore[id] or {width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=1}
-            for k, v in pairs(tbl) do _npcCfgStore[id][k] = v end
-            _npcCfgFn(id, tbl)
-        end
-    end,
-    __index = function(_, id)
-        _npcCfgStore[id] = _npcCfgStore[id] or {width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=1}
-        return _npcCfgStore[id]
-    end
-})
-
--- Safe SMBX2 globals used across Rip Lair powerups
-Animation = { spawn = Effect.spawn }
-SFX.open = function(path) return { id = 1, path = path } end
-SFX.create = function(opts) return { id = 1 } end
-Graphics.draw = function() end
-Graphics.glDraw = function() end
-Graphics.drawScreen = function() end
-Graphics.sprites = setmetatable({}, { __index = function() return setmetatable({}, { __index = function() return { img = 0, width = 32, height = 32 } end }) end })
-Misc.resolveSoundFile = Misc.resolveFile
-Misc.cheatBuffer = function() return "" end
-Misc.isPaused = function() return false end
-Misc.listFiles = function() return {} end
-Misc.listDirectories = function() return {} end
-Player.count = function() return #Player.get() end
-Player.getNearest = function(x, y)
-    local best, bestD = Player.get(1), 1e18
-    for _, p in ipairs(Player.get()) do
-        local d = (p.x - x)^2 + (p.y - y)^2
-        if d < bestD then bestD = d; best = p end
-    end
-    return best
-end
-Particles = {
-    Emitter = function()
-        local em = {}
-        setmetatable(em, { __index = function() return function() return em end end })
-        return em
-    end
-}
-Sprite = setmetatable({
-    box = function() return setmetatable({}, { __index = function() return function() end end }) end
-}, { __call = function() return setmetatable({}, { __index = function() return function() end end }) end })
-
-Cheats = { register = function() end }
-Audio = {
-    playSFX = function(id) SFX.play(id) end,
-    SfxPlayCh = function(_, id) SFX.play(id) end,
-    SfxPlayObj = function(o) SFX.play(o) end,
-    SfxOpen = function(path) return { id = 1, path = path } end
-}
-Routine = {
-    run = function(fn) if type(fn) == "function" then fn() end end,
-    waitFrames = function() end,
-    wait = function() end
-}
-
 _XTechGlobalEvents = { onStart={}, onTick={}, onTickEnd={}, onDraw={}, onPlayerHurt={}, onNPCKill={}, onPostNPCCollect={} }
 function registerEvent(tbl, evt, fnName)
     if type(tbl) ~= "table" or not evt then return end
@@ -1976,7 +1980,6 @@ end
 )LUA");
 
     runLuaSnippet(L, "smbx2_modules", R"LUA(
--- 1. vector module
 local vector = {}
 local v_mt
 v_mt = {
@@ -2013,7 +2016,6 @@ vector.down2 = vector.v2(0, 1)
 vector.left2 = vector.v2(-1, 0)
 vector.right2 = vector.v2(1, 0)
 
--- 2. ext/easing module
 local easing = {
     linear = function(t, b, c, d) return c * t / d + b end,
     inQuad = function(t, b, c, d) t = t / d; return c * t * t + b end,
@@ -2031,7 +2033,6 @@ local easing = {
 }
 setmetatable(easing, { __index = function() return easing.linear end })
 
--- 3. npcManager
 npcManager = {}
 function npcManager.setNpcSettings(t)
     if type(t) == "table" and t.id then
@@ -2065,7 +2066,6 @@ function npcManager.registerEvent(id, tbl, evtName, fnName)
     end
 end
 
--- 4. npcutils
 local npcutils = {}
 function npcutils.getNearestPlayer(v)
     return Player.getNearest(v.x + v.width*0.5, v.y + v.height*0.5)
@@ -2080,8 +2080,9 @@ function npcutils.applyLayerMovement(v) end
 function npcutils.drawNPC(v, args) end
 function npcutils.hideLayer(name) end
 
--- 5. colliders
 local colliders = {}
+colliders.NPC = 1
+colliders.BLOCK = 2
 function colliders.Box(x, y, w, h)
     return {x=x, y=y, width=w, height=h, type="box", collide=function(self, o) return colliders.collide(self, o) end}
 end
@@ -2095,8 +2096,6 @@ function colliders.collide(a, b)
     if not a or not b then return false end
     return a.x < b.x + b.width and a.x + a.width > b.x and a.y < b.y + b.height and a.y + a.height > b.y
 end
-colliders.NPC = 1
-colliders.BLOCK = 2
 function colliders.getColliding(args)
     local out = {}
     if not args or not args.a then return out end
@@ -2116,7 +2115,6 @@ function colliders.getColliding(args)
     return out
 end
 
--- 6. customPowerups with INI support + Inventory reservePowerup!
 local cp = {
     _powerups = {},
     _itemToPowerup = {},
@@ -2153,10 +2151,14 @@ function cp.setPowerup(name, p, silent)
         p.hideSprite = false
         return
     end
+    if type(name) == "number" then
+        cp.setPowerup("", p, true)
+        p.powerup = name
+        return
+    end
     local lib = cp._powerups[name]
     if not lib then return end
 
-    -- Save previous powerup into top Inventory box (HeldBonus / reservePowerup)!
     if not silent then
         if oldName and cp._powerups[oldName] and cp._powerups[oldName].items and cp._powerups[oldName].items[1] then
             p.reservePowerup = cp._powerups[oldName].items[1]
