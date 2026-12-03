@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <cctype>
 #include <string>
@@ -730,6 +731,7 @@ static int l_plr_index(lua_State* L)
     return 1;
 }
 
+static void saveCustomPowerupsToDisk();
 static int l_plr_newindex(lua_State* L)
 {
     PlrHandle* u = (PlrHandle*)luaL_checkudata(L, 1, "XTechPlayer");
@@ -2894,15 +2896,15 @@ static void saveCustomPowerupsToDisk()
 {
     std::string path = getCpSaveFilePath();
     if(path.empty()) return;
-    SDL_RWops* rw = Files::open_file(path, "w");
-    if(!rw) return;
+    FILE* fp = std::fopen(path.c_str(), "wb");
+    if(!fp) return;
     std::string data;
     for(int i = 1; i <= 2; ++i)
     {
         data += s_customPowerup[i] + "\n" + std::to_string(s_customPowerupItemId[i]) + "\n";
     }
-    SDL_RWwrite(rw, data.data(), 1, data.size());
-    SDL_RWclose(rw);
+    std::fwrite(data.data(), 1, data.size(), fp);
+    std::fclose(fp);
 }
 
 static void loadCustomPowerupsFromDisk()
