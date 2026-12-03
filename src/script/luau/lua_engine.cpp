@@ -2754,6 +2754,15 @@ function _XTechClearPowerupToInventory(p)
     end
 end
 
+function _XTechPowerupsStart()
+    for _, p in ipairs(Player.get()) do
+        local name = cp.getCurrentName(p)
+        if name and cp._powerups[name] and type(cp._powerups[name].onEnable) == "function" then
+            cp._powerups[name].onEnable(p)
+        end
+    end
+end
+registerEvent({ fn = _XTechPowerupsStart }, "onStart", "fn")
 registerEvent({ fn = _XTechPowerupsTick }, "onTick", "fn")
 registerEvent({ fn = _XTechPowerupsTickEnd }, "onTickEnd", "fn")
 registerEvent({ fn = _XTechPowerupsDraw }, "onDraw", "fn")
@@ -3049,13 +3058,6 @@ void onWorldLoad()
     s_statusMsg = fmt::sprintf_ne("World Lua ON | map:%s", mapLoaded ? "YES" : "NO");
     s_statusTimer = 180;
     s_loaded = true;
-    -- Ensure custom powerup mechanics/effects are initialized on level start
-    for _, p in ipairs(Player.get()) do
-        local name = cp.getCurrentName(p)
-        if name and cp._powerups[name] and type(cp._powerups[name].onEnable) == "function" then
-            cp._powerups[name].onEnable(p)
-        end
-    end
     dispatchGlobalEvent("onStart");
     callGlobalVoid("onStart");
 }
