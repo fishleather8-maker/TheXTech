@@ -523,6 +523,7 @@ static int l_plr_isOnGround(lua_State* L)
 }
 
 
+static bool aabbOverlap(const Location_t& a, const Location_t& b);
 static int plrTouchesWall(const Player_t& p, int dir)
 {
     Location_t probe = p.Location;
@@ -1966,6 +1967,11 @@ static void registerAPI(lua_State* L)
     lua_setglobal(L, "Defines");
 
     // require()
+    lua_pushinteger(L, (int)PLR_STATE_TINY); lua_setglobal(L, "XTECH_STATE_TINY");
+    lua_pushinteger(L, (int)PLR_STATE_AQUATIC); lua_setglobal(L, "XTECH_STATE_AQUATIC");
+    lua_pushinteger(L, (int)PLR_STATE_POLAR); lua_setglobal(L, "XTECH_STATE_POLAR");
+    lua_pushinteger(L, (int)PLR_STATE_CYCLONE); lua_setglobal(L, "XTECH_STATE_CYCLONE");
+    lua_pushinteger(L, (int)PLR_STATE_SHELL); lua_setglobal(L, "XTECH_STATE_SHELL");
     lua_pushcfunction(L, l_require, "require");
     lua_setglobal(L, "require");
 
@@ -2459,7 +2465,7 @@ local cp = {
 
 local VANILLA_ITEM_BY_STATE = {
     [2] = 9, [3] = 14, [4] = 34, [5] = 169, [6] = 170, [7] = 264,
-    [8] = 307, [9] = 302, [10] = 303, [11] = 304, [12] = 305
+    [XTECH_STATE_TINY] = 307, [XTECH_STATE_AQUATIC] = 302, [XTECH_STATE_POLAR] = 303, [XTECH_STATE_CYCLONE] = 304, [XTECH_STATE_SHELL] = 305
 }
 
 function cp.getCurrentName(p)
@@ -3233,6 +3239,32 @@ void onKillNPC(int npcIdx, int reason)
 bool onPlayerHurt(int plrIdx)
 {
     if(!s_L) return false;
+
+    lua_getglobal(s_L, "_XTechGlobalEvents");
+    if(lua_istable(s_L, -1))
+    {
+        lua_getfield(s_L, -1, "onPlayerHarm");
+        if(lua_istable(s_L, -1))
+        {
+            int len = (int)lua_objlen(s_L, -1);
+            for(int i = 1; i <= len; ++i)
+            {
+                lua_rawgeti(s_L, -1, i);
+                if(lua_isfunction(s_L, -1))
+                {
+                    lua_newtable(s_L);
+                    lua_pushboolean(s_L, 0); lua_setfield(s_L, -2, "cancelled");
+                    pushPlayer(s_L, plrIdx);
+                    if(lua_pcall(s_L, 2, 0, 0) != 0)
+                        reportError(s_L, "onPlayerHarm");
+                }
+                else
+                    lua_pop(s_L, 1);
+            }
+        }
+        lua_pop(s_L, 1);
+    }
+    lua_pop(s_L, 1);
 
     lua_getglobal(s_L, "_XTechDispatchEvent");
     if(lua_isfunction(s_L, -1))
