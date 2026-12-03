@@ -27,6 +27,18 @@
 #include "npc_traits.h"
 #include "npc/npc_queues.h"
 #include "player.h"
+#include "config.h"
+#include <SDL2/SDL_rwops.h>
+static SDL_RWops* s_open_gamesave = nullptr;
+s_open_gamesave = SDL_RWFromFP(gamesave, SDL_TRUE);
+#ifdef THEXTECH_ENABLE_SDL_NET
+#endif // #ifdef THEXTECH_ENABLE_SDL_NET
+#ifdef THEXTECH_ENABLE_SDL_NET
+#else // #ifdef THEXTECH_ENABLE_SDL_NET
+#endif // #ifdef THEXTECH_ENABLE_SDL_NET
+SDL_RWwrite(f, s, 1, sizeof(s) - 1);
+SDL_RWclose(f);
+SDL_RWclose(s_open_gamesave);
 #include "player/player_effect.h"
 #include "sdl_proxy/sdl_stdinc.h"
 #include "blocks.h"
