@@ -27,6 +27,8 @@
 #include "npc_traits.h"
 #include "npc/npc_queues.h"
 #include "player.h"
+#include "player/player_effect.h"
+#include "sdl_proxy/sdl_stdinc.h"
 #include "blocks.h"
 #include "effect.h"
 #include "eff_id.h"

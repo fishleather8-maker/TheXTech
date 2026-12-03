@@ -60,6 +60,10 @@ GamesaveAccess::~GamesaveAccess()
     // TODO: unlock here
 }
 
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
+
 std::string makeGameSavePath(std::string epPath, std::string saveFile)
 {
     std::string gameSaveDir = AppPathManager::gameSaveRootDir() + Files::basename(Files::dirname(epPath));
@@ -131,9 +135,6 @@ void FindSaves()
 {
 //    std::string newInput;
     const auto &w = SelectWorld[selWorld];
-#ifdef THEXTECH_ENABLE_LUAU
-    LuaEngine::onSaveGame(w.WorldFilePath, selSave);
-#endif
     GamesaveData f;
 
     for(auto A = 1; A <= maxSaveSlots; A++)
@@ -294,6 +295,9 @@ void SaveGame()
     numStars = (int)Star.size();
 
     const auto &w = SelectWorld[selWorld];
+#ifdef THEXTECH_ENABLE_LUAU
+    LuaEngine::onSaveGame(w.WorldFilePath, selSave);
+#endif
 
     GamesaveData sav;
 //    std::string savePath = SelectWorld[selWorld].WorldPath + fmt::format_ne("save{0}.savx", selSave);
@@ -545,9 +549,6 @@ void LoadGame()
         SavedChar[A] = SavedChar_t();
         SavedChar[A].Character = A;
     }
-#ifdef THEXTECH_ENABLE_LUAU
-    LuaEngine::onClearGame();
-#endif
 
     for(auto &s : sav.characterStates)
     {
@@ -655,6 +656,9 @@ void ClearGame(bool punnish)
         SavedChar[A].Hearts = 1;
         SavedChar[A].Character = A;
     }
+#ifdef THEXTECH_ENABLE_LUAU
+    LuaEngine::onClearGame();
+#endif
 
     for(int A = 1; A <= maxWorldPaths; ++A)
         WorldPath[A].Active = false;
