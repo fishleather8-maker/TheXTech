@@ -38,6 +38,8 @@
 
 #include "script/luau/lua_engine.h"
 
+void saveCustomPowerupsToDisk();
+
 namespace
 {
 
@@ -731,7 +733,6 @@ static int l_plr_index(lua_State* L)
     return 1;
 }
 
-static void saveCustomPowerupsToDisk();
 static int l_plr_newindex(lua_State* L)
 {
     PlrHandle* u = (PlrHandle*)luaL_checkudata(L, 1, "XTechPlayer");
@@ -2892,7 +2893,7 @@ static std::string getCpSaveFilePath()
     return makeGameSavePath(ep + "episode.wld", fmt::sprintf_ne("xtech_cp_%d.txt", selSave));
 }
 
-static void saveCustomPowerupsToDisk()
+void saveCustomPowerupsToDisk()
 {
     std::string path = getCpSaveFilePath();
     if(path.empty()) return;
