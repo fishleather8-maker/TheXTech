@@ -2482,7 +2482,7 @@ end
 )LUA");
 
     runLuaSnippet(L, "smbx2_modules", R"LUA(
-local vector = {}
+vector = {}
 local v_mt
 local v_methods = {
     length = function(self) return math.sqrt(self.x*self.x + self.y*self.y) end,
@@ -2524,7 +2524,7 @@ vector.left2 = vector.v2(-1, 0)
 vector.right2 = vector.v2(1, 0)
 Sprite.align = { CENTER = vector.v2(0.5, 0.5), CENTRE = vector.v2(0.5, 0.5), TOPLEFT = vector.v2(0, 0), BOTTOM = vector.v2(0.5, 1) }
 
-local easing = {
+easing = {
     linear = function(t, b, c, d) return c * t / d + b end,
     inQuad = function(t, b, c, d) t = t / d; return c * t * t + b end,
     outQuad = function(t, b, c, d) t = t / d; return -c * t * (t - 2) + b end,
@@ -2574,7 +2574,7 @@ function npcManager.registerEvent(id, tbl, evtName, fnName)
     end
 end
 
-local npcutils = {}
+npcutils = {}
 function npcutils.getNearestPlayer(v)
     return Player.getNearest(v.x + v.width*0.5, v.y + v.height*0.5)
 end
@@ -2656,6 +2656,7 @@ function cp.getPowerupByName(name)
     return cp._powerups[name]
 end
 
+local _cpEnabledFor = {}
 function cp.setPowerup(name, p, silent)
     p = p or player
     if not p then return end
@@ -2789,7 +2790,6 @@ if cp._powerups["Propeller"] and (#cp._powerups["Propeller"].items == 0) then
     -- If there is a designated NPC ID, it can be passed or bound
 end
 
-local _cpEnabledFor = {}
 function _XTechPowerupsTick()
     if _XTechTickRoutines then _XTechTickRoutines() end
     for _, p in ipairs(Player.get()) do
