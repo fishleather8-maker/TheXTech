@@ -288,7 +288,6 @@ void TouchBonus(int A, int B)
     // ONLY transform player & save to inventory if this is a REAL TRANSFORMING POWERUP, NEVER for coins!
     int _bType = (int)NPC[B].Type;
     bool _isTransformPowerup = (
-        _bType == NPCID_POWER_S3 || _bType == NPCID_POWER_S1 || _bType == NPCID_POWER_S4 || _bType == NPCID_POWER_S2 || _bType == NPCID_POWER_S5 ||
         _bType == NPCID_FIRE_POWER_S3 || _bType == NPCID_FIRE_POWER_S1 || _bType == NPCID_FIRE_POWER_S4 ||
         _bType == NPCID_LEAF_POWER || _bType == NPCID_STATUE_POWER || _bType == NPCID_HEAVY_POWER ||
         _bType == NPCID_ICE_POWER_S3 || _bType == NPCID_ICE_POWER_S4 ||

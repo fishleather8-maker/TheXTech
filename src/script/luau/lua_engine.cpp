@@ -236,13 +236,18 @@ static std::string resolveFileAny(const std::string& relPath, bool checkGlobalAs
     {
         std::string sub = relPath.substr(0, slash + 1);
         std::string fn = relPath.substr(slash + 1);
+        auto addSlash = [](std::string b) { if(!b.empty() && b.back() != '/') b += '/'; return b; };
         DirListCI d;
-        d.setCurDir(g_dirCustom.getCurDir() + sub);
-        std::string p = d.resolveFileCaseExistsAbs(fn);
-        if(!p.empty()) return p;
-        d.setCurDir(g_dirEpisode.getCurDir() + sub);
-        p = d.resolveFileCaseExistsAbs(fn);
-        if(!p.empty()) return p;
+        if(!g_dirCustom.getCurDir().empty()) {
+            d.setCurDir(addSlash(g_dirCustom.getCurDir()) + sub);
+            std::string p = d.resolveFileCaseExistsAbs(fn);
+            if(!p.empty()) return p;
+        }
+        if(!g_dirEpisode.getCurDir().empty()) {
+            d.setCurDir(addSlash(g_dirEpisode.getCurDir()) + sub);
+            std::string p = d.resolveFileCaseExistsAbs(fn);
+            if(!p.empty()) return p;
+        }
     }
 
     std::string p = g_dirCustom.resolveFileCaseExistsAbs(relPath);
@@ -650,6 +655,8 @@ static int l_plr_index(lua_State* L)
     else if(strcmp(k, "slope") == 0) lua_pushinteger(L, (int)p.Slope);
     else if(strcmp(k, "customPowerup") == 0) lua_pushstring(L, s_customPowerup[slot].c_str());
     else if(strcmp(k, "customPowerupTex") == 0) lua_pushinteger(L, s_customPowerupTexId[slot]);
+    else if(strcmp(k, "customPowerupIni") == 0) lua_pushinteger(L, s_customPowerupIniId[slot]);
+    else if(strcmp(k, "customPowerupItem") == 0) lua_pushinteger(L, s_customPowerupItemId[slot]);
     else if(strcmp(k, "hideSprite") == 0) lua_pushboolean(L, s_hideSprite[slot]);
     else if(strcmp(k, "data") == 0)
     {
@@ -713,9 +720,11 @@ static int l_plr_newindex(lua_State* L)
     {
         const char* s = lua_tostring(L, 3);
         s_customPowerup[slot] = s ? s : "";
-        if(s_customPowerup[slot].empty()) s_customPowerupTexId[slot] = 0;
+        if(s_customPowerup[slot].empty()) { s_customPowerupTexId[slot] = 0; s_customPowerupIniId[slot] = 0; s_customPowerupItemId[slot] = 0; }
     }
     else if(strcmp(k, "customPowerupTex") == 0) s_customPowerupTexId[slot] = (int)lua_tointeger(L, 3);
+    else if(strcmp(k, "customPowerupIni") == 0) s_customPowerupIniId[slot] = (int)lua_tointeger(L, 3);
+    else if(strcmp(k, "customPowerupItem") == 0) s_customPowerupItemId[slot] = (int)lua_tointeger(L, 3);
     else if(strcmp(k, "hideSprite") == 0) s_hideSprite[slot] = lua_toboolean(L, 3) != 0;
     return 0;
 }
@@ -2647,7 +2656,7 @@ void onLevelLoad()
         }
     }
 
-    s_statusMsg = fmt::sprintf_ne("Lua ON | luna:%s | NPCs:%d", lunaLoaded ? "YES" : "NO", npcScriptsLoaded);
+    s_statusMsg = fmt::sprintf_ne("Lua ON | luna:%s | NPCs:%d | INI:%d", lunaLoaded ? "YES" : "NO", npcScriptsLoaded, (int)s_playerCalibs.size());
     s_statusTimer = 180;
     s_loaded = true;
     dispatchGlobalEvent("onStart");
@@ -3017,7 +3026,8 @@ void adjustCustomPlayerOffset(Player_t& p, int& offX, int& offY)
     if(it != cal.frames.end() && it->second.valid)
     {
         offX = -it->second.offX;
-        offY = -it->second.offY;
+        int frameH = p.Duck ? (cal.height_duck > 0 ? cal.height_duck : 30) : (cal.height > 0 ? cal.height : 60);
+        offY = (int)numToD(p.Location.Height) - (it->second.offY + frameH);
     }
 }
 
