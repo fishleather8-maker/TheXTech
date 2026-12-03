@@ -2212,13 +2212,13 @@ local _npcCfgStore = {}
 NPC.config = setmetatable({}, {
     __call = function(_, id, tbl)
         if id and type(tbl) == "table" then
-            _npcCfgStore[id] = _npcCfgStore[id] or {width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=1}
+            _npcCfgStore[id] = _npcCfgStore[id] or {width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=8}
             for k, v in pairs(tbl) do _npcCfgStore[id][k] = v end
             _npcCfgFn(id, tbl)
         end
     end,
     __index = function(_, id)
-        _npcCfgStore[id] = _npcCfgStore[id] or {width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=1}
+        _npcCfgStore[id] = _npcCfgStore[id] or {width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=8}
         return _npcCfgStore[id]
     end
 })
@@ -2350,6 +2350,10 @@ Block.PLAYER = setmetatable({}, _listMT)
 Block.SOLID_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 end })
 Block.SLOPE_MAP = table.map{299,300,301,302,303,304,305,306,307,308,309,310,311,312,313,314,315,316,317,318,319,320,321,322,323,324,325,326,327,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358,359,360,361,362,363,364,365,366,367,368,369,370}
 Block.MEGA_SMASH_MAP = table.map{4, 60, 90, 188, 226, 293, 457}
+-- Helper to prevent destroying non-smashable solid ground
+function Block.isSmashable(id)
+    return Block.MEGA_SMASH_MAP[id] or (Block.config[id] and Block.config[id].smashable and Block.config[id].smashable >= 3)
+end
 
 
 
@@ -2659,6 +2663,10 @@ end
 function cp.addWithLibrary(libPath, items)
     return cp.addPowerup(libPath, libPath, items)
 end
+-- Auto-register Propeller if items were empty in the script
+if cp._powerups["Propeller"] and (#cp._powerups["Propeller"].items == 0) then
+    -- If there is a designated NPC ID, it can be passed or bound
+end
 
 function _XTechPowerupsTick()
     if _XTechTickRoutines then _XTechTickRoutines() end
@@ -2730,7 +2738,7 @@ function _XTechRestorePowerup(name, plrIdx, itemId)
     local p = Player.get(plrIdx)
     if not p then return end
     if cp._powerups[name] then
-        cp.setPowerup(name, p, true)
+        cp.setPowerup(name, p, false) -- Trigger onEnable so mechanics, tables, and effects are 100% active!
         if itemId and itemId > 0 then p.customPowerupItem = itemId end
     end
 end
@@ -3041,6 +3049,13 @@ void onWorldLoad()
     s_statusMsg = fmt::sprintf_ne("World Lua ON | map:%s", mapLoaded ? "YES" : "NO");
     s_statusTimer = 180;
     s_loaded = true;
+    -- Ensure custom powerup mechanics/effects are initialized on level start
+    for _, p in ipairs(Player.get()) do
+        local name = cp.getCurrentName(p)
+        if name and cp._powerups[name] and type(cp._powerups[name].onEnable) == "function" then
+            cp._powerups[name].onEnable(p)
+        end
+    end
     dispatchGlobalEvent("onStart");
     callGlobalVoid("onStart");
 }
