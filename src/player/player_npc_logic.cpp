@@ -517,7 +517,7 @@ void PlayerNPCLogic(int A, bool& tempSpring, bool& tempShell, int& MessageNPC, c
                             else
                             {
 #ifdef THEXTECH_ENABLE_LUAU
-                                if(LuaEngine::onTouchNPC(B, A))
+                                if(!(NPC[B].Effect == NPCEFF_DROP_ITEM && NPC[B].Effect3 != 0) && NPC[B].CantHurtPlayer != A && LuaEngine::onTouchNPC(B, A))
                                     continue;
 #endif
                                 if(NPC[B]->IsABonus) // Bonus
@@ -727,6 +727,10 @@ void PlayerNPCLogic(int A, bool& tempSpring, bool& tempShell, int& MessageNPC, c
                             }
                             else if(NPC[B]->IsABonus) // Bonus
                                 TouchBonus(A, B);
+#ifdef THEXTECH_ENABLE_LUAU
+                            else if(!(NPC[B].Effect == NPCEFF_DROP_ITEM && NPC[B].Effect3 != 0) && NPC[B].CantHurtPlayer != A && LuaEngine::onTouchNPC(B, A))
+                                continue;
+#endif
                             else // Everything else
                             {
                                 // player-npc hurt routine:

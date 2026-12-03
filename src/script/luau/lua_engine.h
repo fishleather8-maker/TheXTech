@@ -2,6 +2,8 @@
 #ifndef THEXTECH_LUA_ENGINE_H
 #define THEXTECH_LUA_ENGINE_H
 
+#include <string>
+
 struct Player_t;
 struct XTColor;
 struct StdPicture;
@@ -24,6 +26,9 @@ namespace LuaEngine
     StdPicture* getCustomPlayerTexture(Player_t& p);
     void adjustCustomPlayerOffset(Player_t& p, int& offX, int& offY);
     void onVanillaTouchBonusEnd(int plrIdx, int npcType);
+    void onSaveGame(const std::string& worldFilePath, int saveSlot);
+    void onLoadGame(const std::string& worldFilePath, int saveSlot);
+    void onClearGame();
 }
 
 #endif

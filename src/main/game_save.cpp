@@ -131,6 +131,9 @@ void FindSaves()
 {
 //    std::string newInput;
     const auto &w = SelectWorld[selWorld];
+#ifdef THEXTECH_ENABLE_LUAU
+    LuaEngine::onSaveGame(w.WorldFilePath, selSave);
+#endif
     GamesaveData f;
 
     for(auto A = 1; A <= maxSaveSlots; A++)
@@ -542,6 +545,9 @@ void LoadGame()
         SavedChar[A] = SavedChar_t();
         SavedChar[A].Character = A;
     }
+#ifdef THEXTECH_ENABLE_LUAU
+    LuaEngine::onClearGame();
+#endif
 
     for(auto &s : sav.characterStates)
     {
@@ -592,6 +598,9 @@ void LoadGame()
 
     for(A = 1; A <= numPlayers; A++)
         Player[A] = SavedChar[Player[A].Character];
+#ifdef THEXTECH_ENABLE_LUAU
+    LuaEngine::onLoadGame(SelectWorld[selWorld].WorldFilePath, selSave);
+#endif
 
 #ifdef THEXTECH_ENABLE_LUNA_AUTOCODE
     gLunaVarBank = saveUserData::DataSection();
@@ -766,6 +775,7 @@ void CopySave(int world, int src, int dst)
     Files::copyFile(savePathDst, savePathSrc, true);
 
     copySaveFile(w, "timers{0}.ini", src, dst);
+    copySaveFile(w, "xtech_cp_{0}.txt", src, dst);
     copySaveFile(w, "fails-{0}.rip", src, dst);
     copySaveFile(w, "deaths-{0}.rip", src, dst);
     copySaveFile(w, "demos-{0}.dmo", src, dst);

@@ -133,6 +133,10 @@ int s_origPlrH[6][15] = {};
 int s_origPlrDH[6][15] = {};
 
 constexpr int MAX_PLR_SLOTS = 16;
+std::string s_sessionPowerup[MAX_PLR_SLOTS];
+int s_sessionItemId[MAX_PLR_SLOTS] = {};
+std::string s_charCustomPowerup[6];
+int s_charCustomItemId[6] = {};
 std::string s_customPowerup[MAX_PLR_SLOTS];
 int s_customPowerupTexId[MAX_PLR_SLOTS] = {};
 bool s_hideSprite[MAX_PLR_SLOTS] = {};
@@ -537,7 +541,7 @@ static int plrTouchesWall(const Player_t& p, int dir)
     probe.Height = dToNum(std::max(4.0, numToD(p.Location.Height) - 8.0));
     for(int i = 1; i <= numBlock; ++i)
     {
-        if(Block[i].Hidden) continue;
+        if(Block[i].Hidden || Block[i].Invis || BlockNoClipping[Block[i].Type]) continue;
         if(aabbOverlap(probe, Block[i].Location)) return 2;
     }
     return 0;
@@ -572,7 +576,7 @@ static int l_plr_mem(lua_State* L)
     case 0x40: if(isSet) p.FlyCount = (vbint_t)inVal; return retVal(p.FlyCount);
     case 0x54: return retVal(p.Direction);
     case 0x10E: return retVal(p.MountOffsetY);
-    case 0x118: if(isSet && inVal >= 100) { s_shootAnimTimer[slot] = 8; } return retVal(s_shootAnimTimer[slot] > 0 ? 110 : 0);
+    case 0x118: if(isSet && inVal > 0) { s_shootAnimTimer[slot] = 8; p.FireBallCD2 = 8; } return retVal(s_shootAnimTimer[slot] > 0 ? 110 : 0);
     case 0x11C: if(isSet) p.Jump = (vbint_t)inVal; return retVal(p.Jump);
     case 0x142: if(isSet) p.Immune2 = (inVal != 0); return retVal(p.Immune2 ? 1 : 0);
     case 0x148: return retVal(plrTouchesWall(p, -1));
@@ -764,12 +768,13 @@ static int l_plr_newindex(lua_State* L)
     {
         const char* s = lua_tostring(L, 3);
         s_customPowerup[slot] = s ? s : "";
-        if(s_customPowerup[slot].empty()) { s_customPowerupTexId[slot] = 0; s_customPowerupIniId[slot] = 0; s_customPowerupItemId[slot] = 0; }
+        s_sessionPowerup[slot] = s_customPowerup[slot];
+        if(s_customPowerup[slot].empty()) { s_customPowerupTexId[slot] = 0; s_customPowerupIniId[slot] = 0; s_customPowerupItemId[slot] = 0; s_sessionItemId[slot] = 0; }
         saveCustomPowerupsToDisk();
     }
     else if(strcmp(k, "customPowerupTex") == 0) { s_customPowerupTexId[slot] = lua_isnumber(L, 3) ? (int)lua_tointeger(L, 3) : 0; if(lua_istable(L, 3)) { lua_getfield(L, 3, "id"); if(lua_isnumber(L, -1)) s_customPowerupTexId[slot] = (int)lua_tointeger(L, -1); lua_pop(L, 1); } }
     else if(strcmp(k, "customPowerupIni") == 0) s_customPowerupIniId[slot] = (int)lua_tointeger(L, 3);
-    else if(strcmp(k, "customPowerupItem") == 0) s_customPowerupItemId[slot] = (int)lua_tointeger(L, 3);
+    else if(strcmp(k, "customPowerupItem") == 0) { s_customPowerupItemId[slot] = (int)lua_tointeger(L, 3); s_sessionItemId[slot] = s_customPowerupItemId[slot]; saveCustomPowerupsToDisk(); }
     else if(strcmp(k, "hideSprite") == 0) s_hideSprite[slot] = lua_toboolean(L, 3) != 0;
     return 0;
 }
@@ -849,7 +854,7 @@ static bool npcTouchesBlockEdge(const Location_t& loc, int side)
 
     for(int i = 1; i <= numBlock; ++i)
     {
-        if(Block[i].Hidden) continue;
+        if(Block[i].Hidden || Block[i].Invis || BlockNoClipping[Block[i].Type]) continue;
         if(aabbOverlap(probe, Block[i].Location)) return true;
     }
     return false;
@@ -984,6 +989,7 @@ static int l_npc_index(lua_State* L)
     else if(strcmp(k, "spawnY") == 0) lua_pushnumber(L, numToD(n.DefaultLocationY));
     else if(strcmp(k, "spawnId") == 0) lua_pushinteger(L, (int)n.DefaultType);
     else if(strcmp(k, "dontMove") == 0) lua_pushboolean(L, s_npcCallbacks[(int)n.Type].dontMove);
+    else if(strcmp(k, "forcedState") == 0) lua_pushinteger(L, (int)n.Effect);
     else if(strcmp(k, "layerName") == 0) lua_pushstring(L, "");
     else if(strcmp(k, "data") == 0)
     {
@@ -1043,6 +1049,7 @@ static int l_npc_newindex(lua_State* L)
     else if(strcmp(k, "ai5") == 0) n.Special5 = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "variant") == 0) n.Variant = (uint8_t)lua_tointeger(L, 3);
     else if(strcmp(k, "cantHurt") == 0) n.CantHurt = (vbint_t)lua_tointeger(L, 3);
+    else if(strcmp(k, "forcedState") == 0) n.Effect = static_cast<decltype(n.Effect)>((int)lua_tointeger(L, 3));
     else
     {
         if(s_npcDataRef[u->idx] == XTECH_NOREF)
@@ -1191,6 +1198,51 @@ static int l_PlayerSettings_get(lua_State* L)
     luaL_getmetatable(L, "XTechPlayerSettings");
     lua_setmetatable(L, -2);
     return 1;
+}
+
+
+static int l_Player_playTransform(lua_State* L)
+{
+    int plrIdx = (int)luaL_checkinteger(L, 1);
+    int targetState = (int)luaL_checkinteger(L, 2);
+    int itemId = (int)luaL_checkinteger(L, 3);
+    bool isSmoke = (lua_gettop(L) >= 4) ? (lua_toboolean(L, 4) != 0) : false;
+    bool onlyReserve = (lua_gettop(L) >= 5) ? (lua_toboolean(L, 5) != 0) : false;
+    if(plrIdx < 1 || plrIdx > numPlayers) return 0;
+    auto& p = Player[plrIdx];
+
+    if(onlyReserve)
+    {
+        if(p.HeldBonus == 0 && itemId > 0)
+            p.HeldBonus = NPCID(itemId);
+        return 0;
+    }
+
+    if(targetState < 2) targetState = 2;
+    p.StateNPC = NPCID(itemId);
+    if(p.Mount == 0 && p.Character >= 3 && g_config.fix_player_grab_clip)
+    {
+        int bgt = p.GrabTime;
+        p.GrabTime = 0;
+        UnDuck(p);
+        p.GrabTime = bgt;
+    }
+    if(!p.AquaticSwim && !p.Rolling)
+        p.Frame = 1;
+
+    if(isSmoke)
+    {
+        p.Effect = (PlayerEffect)(PLREFF_TURN_TO_STATE + targetState);
+        p.Effect2 = 0;
+        NewEffect(EFFID_SMOKE_S3, p.Location);
+    }
+    else
+    {
+        p.Effect = (PlayerEffect)(PLREFF_GROW_TO_STATE + targetState);
+        p.Effect2 = 0;
+    }
+    MoreScore(6, p.Location);
+    return 0;
 }
 
 static int l_Player_call(lua_State* L)
@@ -1372,14 +1424,22 @@ static int l_NPC_config(lua_State* L)
     getInt("framestyle", t.FrameStyle);
     getInt("score", t.Score);
 
+    bool luaHandlesSpd = false;
+    lua_getfield(L, 2, "luahandlesspeed");
+    if(!lua_isnil(L, -1)) luaHandlesSpd = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+
     lua_getfield(L, 2, "speed");
     if(lua_isnumber(L, -1))
     {
         cb.hasSpeed = true;
         cb.speed = lua_tonumber(L, -1);
-        t.Speedvar = dToNumf(cb.speed);
+        if(!luaHandlesSpd)
+            t.Speedvar = dToNumf(cb.speed);
     }
     lua_pop(L, 1);
+    if(luaHandlesSpd)
+        t.Speedvar = dToNumf(1.0);
 
     lua_getfield(L, 2, "speedvar");
     if(lua_isnumber(L, -1)) t.Speedvar = dToNumf(lua_tonumber(L, -1));
@@ -1438,7 +1498,7 @@ static int l_Block_get(lua_State* L)
     int out = 1;
     for(int i = 1; i <= numBlock; ++i)
     {
-        if(Block[i].Hidden) continue;
+        if(Block[i].Hidden || Block[i].Invis || BlockNoClipping[Block[i].Type]) continue;
         if(filterId == 0 || (int)Block[i].Type == filterId)
         {
             pushBlock(L, i);
@@ -1461,7 +1521,7 @@ static int l_Block_getIntersecting(lua_State* L)
     int out = 1;
     for(int i = 1; i <= numBlock; ++i)
     {
-        if(Block[i].Hidden) continue;
+        if(Block[i].Hidden || Block[i].Invis || BlockNoClipping[Block[i].Type]) continue;
         if(aabbOverlap(box, Block[i].Location))
         {
             pushBlock(L, i);
@@ -1603,6 +1663,30 @@ static int l_Graphics_drawBox(lua_State* L)
         rot = getD("rotation", 0);
         centered = getB("centered", false);
         scene = getB("sceneCoords", false);
+
+        lua_getfield(L, 1, "uniforms");
+        if(lua_istable(L, -1))
+        {
+            lua_getfield(L, -1, "iCol");
+            if(lua_istable(L, -1))
+            {
+                auto gC = [&](const char* k, double d) {
+                    lua_getfield(L, -1, k);
+                    double res = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : d;
+                    lua_pop(L, 1);
+                    return res;
+                };
+                col.r = (uint8_t)std::max(0.0, std::min(255.0, gC("r", 1.0) * 255.0));
+                col.g = (uint8_t)std::max(0.0, std::min(255.0, gC("g", 1.0) * 255.0));
+                col.b = (uint8_t)std::max(0.0, std::min(255.0, gC("b", 1.0) * 255.0));
+            }
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "iAlpha");
+            if(lua_isnumber(L, -1))
+                col.a = (uint8_t)std::max(0.0, std::min(255.0, lua_tonumber(L, -1) * 255.0));
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
 
         lua_getfield(L, 1, "color");
         if(lua_istable(L, -1))
@@ -1926,6 +2010,7 @@ static void registerAPI(lua_State* L)
     // Player global + player shortcut
     lua_newtable(L);
     regFn(L, "get", l_Player_get);
+    regFn(L, "playTransform", l_Player_playTransform);
     lua_newtable(L);
     regFn(L, "__call", l_Player_call);
     lua_setmetatable(L, -2);
@@ -2159,7 +2244,10 @@ Graphics.sprites = {
         __index = function(t, id)
             if not _npcSpriteCache[id] then
                 local img = Graphics.loadImageResolved("npc-" .. tostring(id) .. ".png")
-                _npcSpriteCache[id] = { img = img, width = 32, height = 32 }
+                if type(img) ~= "table" then
+                    img = { id = 0, width = 32, height = 32, w = 32, h = 32 }
+                end
+                _npcSpriteCache[id] = { img = img, width = img.width or 32, height = img.height or 32 }
             end
             return _npcSpriteCache[id]
         end
@@ -2212,13 +2300,21 @@ local _npcCfgStore = {}
 NPC.config = setmetatable({}, {
     __call = function(_, id, tbl)
         if id and type(tbl) == "table" then
-            _npcCfgStore[id] = _npcCfgStore[id] or {width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=8}
+            if not _npcCfgStore[id] then
+                _npcCfgStore[id] = setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=8}, {
+                    __index = function() return 0 end
+                })
+            end
             for k, v in pairs(tbl) do _npcCfgStore[id][k] = v end
             _npcCfgFn(id, tbl)
         end
     end,
     __index = function(_, id)
-        _npcCfgStore[id] = _npcCfgStore[id] or {width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=8}
+        if not _npcCfgStore[id] then
+            _npcCfgStore[id] = setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=8}, {
+                __index = function() return 0 end
+            })
+        end
         return _npcCfgStore[id]
     end
 })
@@ -2349,7 +2445,7 @@ Block.SOLID = setmetatable({}, _listMT)
 Block.PLAYER = setmetatable({}, _listMT)
 Block.SOLID_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 end })
 Block.SLOPE_MAP = table.map{299,300,301,302,303,304,305,306,307,308,309,310,311,312,313,314,315,316,317,318,319,320,321,322,323,324,325,326,327,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358,359,360,361,362,363,364,365,366,367,368,369,370}
-Block.MEGA_SMASH_MAP = table.map{4, 60, 90, 188, 226, 293, 457}
+Block.MEGA_SMASH_MAP = table.map{4, 60, 90, 188, 226, 293, 457, 668, 669}
 -- Helper to prevent destroying non-smashable solid ground
 function Block.isSmashable(id)
     return Block.MEGA_SMASH_MAP[id] or (Block.config[id] and Block.config[id].smashable and Block.config[id].smashable >= 3)
@@ -2379,6 +2475,20 @@ end
     runLuaSnippet(L, "smbx2_modules", R"LUA(
 local vector = {}
 local v_mt
+local v_methods = {
+    length = function(self) return math.sqrt(self.x*self.x + self.y*self.y) end,
+    sqrlength = function(self) return self.x*self.x + self.y*self.y end,
+    normalize = function(self)
+        local l = self:length()
+        if l == 0 then return vector.v2(0, 0) end
+        return vector.v2(self.x / l, self.y / l)
+    end,
+    rotate = function(self, deg)
+        local r = math.rad(deg)
+        local c, s = math.cos(r), math.sin(r)
+        return vector.v2(self.x*c - self.y*s, self.x*s + self.y*c)
+    end
+}
 v_mt = {
     __add = function(a, b) return vector.v2(a.x + b.x, a.y + b.y) end,
     __sub = function(a, b) return vector.v2(a.x - b.x, a.y - b.y) end,
@@ -2388,20 +2498,11 @@ v_mt = {
         return a.x * b.x + a.y * b.y
     end,
     __unm = function(a) return vector.v2(-a.x, -a.y) end,
-    __index = {
-        length = function(self) return math.sqrt(self.x*self.x + self.y*self.y) end,
-        sqrlength = function(self) return self.x*self.x + self.y*self.y end,
-        normalize = function(self)
-            local l = self:length()
-            if l == 0 then return vector.v2(0, 0) end
-            return vector.v2(self.x / l, self.y / l)
-        end,
-        rotate = function(self, deg)
-            local r = math.rad(deg)
-            local c, s = math.cos(r), math.sin(r)
-            return vector.v2(self.x*c - self.y*s, self.x*s + self.y*c)
-        end
-    }
+    __index = function(t, k)
+        if k == 1 or k == "1" then return t.x end
+        if k == 2 or k == "2" then return t.y end
+        return v_methods[k]
+    end
 }
 function vector.v2(x, y)
     return setmetatable({x = x or 0, y = y or 0}, v_mt)
@@ -2412,6 +2513,7 @@ vector.up2 = vector.v2(0, -1)
 vector.down2 = vector.v2(0, 1)
 vector.left2 = vector.v2(-1, 0)
 vector.right2 = vector.v2(1, 0)
+Sprite.align = { CENTER = vector.v2(0.5, 0.5), CENTRE = vector.v2(0.5, 0.5), TOPLEFT = vector.v2(0, 0), BOTTOM = vector.v2(0.5, 1) }
 
 local easing = {
     linear = function(t, b, c, d) return c * t / d + b end,
@@ -2549,6 +2651,7 @@ function cp.setPowerup(name, p, silent)
     p = p or player
     if not p then return end
     local oldName = cp.getCurrentName(p)
+    _cpEnabledFor[p.idx] = nil
     if oldName and cp._powerups[oldName] and type(cp._powerups[oldName].onDisable) == "function" then
         cp._powerups[oldName].onDisable(p)
     end
@@ -2596,6 +2699,7 @@ function cp.setPowerup(name, p, silent)
     end
     p.customPowerupIni = (type(iniId) == "number") and iniId or 0
 
+    _cpEnabledFor[p.idx] = name
     if type(lib.onEnable) == "function" then
         lib.onEnable(p, silent)
     end
@@ -2643,14 +2747,22 @@ function cp.addPowerup(name, libPath, items)
         NPC.register(itemID, {
             onTouch = function(v, p)
                 if p.forcedState ~= 0 or p.deathTimer > 0 then return true end
+                if cp.getCurrentName(p) == name then
+                    local snd = (type(lib.collectSounds) == "table" and lib.collectSounds.reserve) or 12
+                    SFX.play(snd)
+                    Player.playTransform(p.idx, lib.basePowerup or 2, v.id, false, true)
+                    _XTechDispatchEvent("onPostNPCCollect", v, p)
+                    v:kill(9)
+                    return true
+                end
                 p.customPowerupItem = v.id
                 cp.setPowerup(name, p, false)
                 p.customPowerupItem = v.id
                 _XTechDispatchEvent("onPostNPCCollect", v, p)
-                local snd = (type(lib.collectSounds) == "table" and lib.collectSounds.upgrade) or 6
+                local isSmoke = (lib.forcedStateType == 2)
+                local snd = (type(lib.collectSounds) == "table" and lib.collectSounds.upgrade) or (isSmoke and 34 or 6)
                 SFX.play(snd)
-                Defines.stophit = 40
-                p.immune = 60
+                Player.playTransform(p.idx, lib.basePowerup or 2, v.id, isSmoke, false)
                 v:kill(9)
                 return true
             end
@@ -2668,12 +2780,19 @@ if cp._powerups["Propeller"] and (#cp._powerups["Propeller"].items == 0) then
     -- If there is a designated NPC ID, it can be passed or bound
 end
 
+local _cpEnabledFor = {}
 function _XTechPowerupsTick()
     if _XTechTickRoutines then _XTechTickRoutines() end
     for _, p in ipairs(Player.get()) do
         local name = cp.getCurrentName(p)
         if name and cp._powerups[name] then
             local lib = cp._powerups[name]
+            if _cpEnabledFor[p.idx] ~= name then
+                _cpEnabledFor[p.idx] = name
+                if type(lib.onEnable) == "function" then
+                    lib.onEnable(p, true)
+                end
+            end
             if type(lib.spritesheets) == "table" then
                 p.customPowerupTex = lib.spritesheets[p.character] or lib.spritesheets[1] or 0
             end
@@ -2713,7 +2832,7 @@ end
 function _XTechPowerupsDraw()
     for _, p in ipairs(Player.get()) do
         local name = cp.getCurrentName(p)
-        if name and cp._powerups[name] then
+        if name and cp._powerups[name] and _cpEnabledFor[p.idx] == name then
             local lib = cp._powerups[name]
             if type(lib.onDrawPowerup) == "function" then
                 lib.onDrawPowerup(p)
@@ -2729,6 +2848,7 @@ function _XTechPowerupsHurt(p)
         p.powerup = 2
         p.immune = 150
         SFX.play(5)
+        Effect.spawn(10, p.x + p.width*0.5, p.y + p.height*0.5)
         return true
     end
     return false
@@ -2901,68 +3021,22 @@ static bool dispatchGlobalEvent(const char* evt)
 
 std::string makeGameSavePath(std::string epPath, std::string saveFile);
 
-static std::string getCpSaveFilePath()
+static std::string getCpSavePathForWorld(const std::string& worldFilePath, int saveSlot)
 {
-    if(selSave <= 0) return "";
-    std::string ep = g_dirEpisode.getCurDir();
-    if(ep.empty()) return "";
-    if(ep.back() != '/') ep += '/';
-    return makeGameSavePath(ep + "episode.wld", fmt::sprintf_ne("xtech_cp_%d.txt", selSave));
+    if(saveSlot <= 0 || worldFilePath.empty()) return "";
+    return makeGameSavePath(worldFilePath, fmt::sprintf_ne("xtech_cp_%d.txt", saveSlot));
 }
 
 void saveCustomPowerupsToDisk()
 {
-    std::string path = getCpSaveFilePath();
-    if(path.empty()) return;
-    FILE* fp = std::fopen(path.c_str(), "wb");
-    if(!fp) return;
-    std::string data;
-    for(int i = 1; i <= 2; ++i)
+    // Sync active players to per-character cache in RAM
+    for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
     {
-        data += s_customPowerup[i] + "\n" + std::to_string(s_customPowerupItemId[i]) + "\n";
-    }
-    std::fwrite(data.data(), 1, data.size(), fp);
-    std::fclose(fp);
-}
-
-static void loadCustomPowerupsFromDisk()
-{
-    if(!s_L) return;
-    std::string path = getCpSaveFilePath();
-    if(path.empty()) return;
-    Files::Data d = Files::load_file(path);
-    if(d.empty()) return;
-    std::string txt(d.c_str(), d.size());
-    std::vector<std::string> lines;
-    size_t pos = 0;
-    while(pos <= txt.size())
-    {
-        size_t eol = txt.find('\n', pos);
-        if(eol == std::string::npos) { lines.push_back(txt.substr(pos)); break; }
-        std::string line = txt.substr(pos, eol - pos);
-        if(!line.empty() && line.back() == '\r') line.pop_back();
-        lines.push_back(line);
-        pos = eol + 1;
-    }
-    for(int i = 1; i <= 2 && i <= numPlayers; ++i)
-    {
-        size_t idx = (size_t)((i - 1) * 2);
-        if(idx + 1 >= lines.size()) break;
-        std::string cpName = lines[idx];
-        int cpItem = std::atoi(lines[idx + 1].c_str());
-        if(Player[i].State <= 1) continue; // fresh/small player shouldn't restore old custom suit
-        if(!cpName.empty() && s_customPowerup[i].empty())
+        int ch = (int)Player[i].Character;
+        if(ch >= 1 && ch <= 5)
         {
-            lua_getglobal(s_L, "_XTechRestorePowerup");
-            if(lua_isfunction(s_L, -1))
-            {
-                lua_pushstring(s_L, cpName.c_str());
-                lua_pushinteger(s_L, i);
-                lua_pushinteger(s_L, cpItem);
-                if(lua_pcall(s_L, 3, 0, 0) != 0)
-                    reportError(s_L, "restoreCP");
-            }
-            else lua_pop(s_L, 1);
+            s_charCustomPowerup[ch] = s_sessionPowerup[i];
+            s_charCustomItemId[ch] = s_sessionItemId[i];
         }
     }
 }
@@ -2971,6 +3045,12 @@ std::string _xtech_get_custom_powerup(int slot) { return (slot >= 0 && slot < MA
 int _xtech_get_custom_item(int slot) { return (slot >= 0 && slot < MAX_PLR_SLOTS) ? s_customPowerupItemId[slot] : 0; }
 void _xtech_clear_custom(int slot) {
     if(slot >= 0 && slot < MAX_PLR_SLOTS) {
+        s_sessionPowerup[slot].clear();
+        s_sessionItemId[slot] = 0;
+        if(slot >= 1 && slot <= numPlayers) {
+            int ch = (int)Player[slot].Character;
+            if(ch >= 1 && ch <= 5) { s_charCustomPowerup[ch].clear(); s_charCustomItemId[ch] = 0; }
+        }
         s_customPowerup[slot].clear();
         s_customPowerupTexId[slot] = 0;
         s_customPowerupIniId[slot] = 0;
@@ -3054,7 +3134,6 @@ void onWorldLoad()
         }
     }
 
-    loadCustomPowerupsFromDisk();
     s_statusMsg = fmt::sprintf_ne("World Lua ON | map:%s", mapLoaded ? "YES" : "NO");
     s_statusTimer = 180;
     s_loaded = true;
@@ -3114,7 +3193,32 @@ void onLevelLoad()
         }
     }
 
-    loadCustomPowerupsFromDisk();
+    // Restore active custom powerup from session / character save cache!
+    for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
+    {
+        if(Player[i].State <= 1) continue;
+        std::string cpName = s_sessionPowerup[i];
+        int cpItem = s_sessionItemId[i];
+        int ch = (int)Player[i].Character;
+        if(cpName.empty() && ch >= 1 && ch <= 5)
+        {
+            cpName = s_charCustomPowerup[ch];
+            cpItem = s_charCustomItemId[ch];
+        }
+        if(!cpName.empty())
+        {
+            lua_getglobal(s_L, "_XTechRestorePowerup");
+            if(lua_isfunction(s_L, -1))
+            {
+                lua_pushstring(s_L, cpName.c_str());
+                lua_pushinteger(s_L, i);
+                lua_pushinteger(s_L, cpItem);
+                if(lua_pcall(s_L, 3, 0, 0) != 0)
+                    reportError(s_L, "restoreSessCP");
+            }
+            else lua_pop(s_L, 1);
+        }
+    }
     s_statusMsg = fmt::sprintf_ne("Lua ON | luna:%s | NPCs:%d | INI:%d", lunaLoaded ? "YES" : "NO", npcScriptsLoaded, (int)s_playerCalibs.size());
     s_statusTimer = 180;
     s_loaded = true;
@@ -3149,6 +3253,10 @@ void onTick()
     {
         if(Player[i].Dead)
         {
+            s_sessionPowerup[i].clear();
+            s_sessionItemId[i] = 0;
+            int ch = (int)Player[i].Character;
+            if(ch >= 1 && ch <= 5) { s_charCustomPowerup[ch].clear(); s_charCustomItemId[ch] = 0; }
             s_customPowerup[i].clear();
             s_customPowerupTexId[i] = 0;
         s_customPowerupIniId[i] = 0;
@@ -3190,7 +3298,7 @@ void onTickEnd()
         if(s_prevFireCD[i] > 0 && Player[i].FireBallCD == s_prevFireCD[i]) Player[i].FireBallCD--;
         if(s_shootAnimTimer[i] > 0)
         {
-            if(!Player[i].Duck && Player[i].Mount == 0)
+            if(!Player[i].Duck && Player[i].Mount == 0 && Player[i].Frame < 50 && Player[i].Frame > -50)
                 Player[i].Frame = (s_shootAnimTimer[i] > 4) ? 11 : 12;
             s_shootAnimTimer[i]--;
         }
@@ -3567,6 +3675,86 @@ void onVanillaTouchBonusEnd(int plrIdx, int npcType)
     s_hideSprite[slot] = false;
     if(oldItem > 0)
         Player[plrIdx].HeldBonus = NPCID(oldItem);
+}
+
+
+void onSaveGame(const std::string& worldFilePath, int saveSlot)
+{
+    saveCustomPowerupsToDisk();
+    std::string path = getCpSavePathForWorld(worldFilePath, saveSlot);
+    if(path.empty()) return;
+
+    std::string data;
+    for(int c = 1; c <= 5; ++c)
+    {
+        if(SavedChar[c].State <= 1)
+            data += "\n0\n";
+        else
+            data += s_charCustomPowerup[c] + "\n" + std::to_string(s_charCustomItemId[c]) + "\n";
+    }
+    SDL_RWops* rw = Files::open_file(path, "w");
+    if(!rw) return;
+    SDL_RWwrite(rw, data.data(), 1, data.size());
+    SDL_RWclose(rw);
+}
+
+void onLoadGame(const std::string& worldFilePath, int saveSlot)
+{
+    for(int c = 1; c <= 5; ++c) { s_charCustomPowerup[c].clear(); s_charCustomItemId[c] = 0; }
+    for(int i = 0; i < MAX_PLR_SLOTS; ++i) { s_sessionPowerup[i].clear(); s_sessionItemId[i] = 0; }
+
+    std::string path = getCpSavePathForWorld(worldFilePath, saveSlot);
+    if(path.empty()) return;
+    Files::Data d = Files::load_file(path);
+    if(d.empty()) return;
+
+    std::string txt(d.c_str(), d.size());
+    std::vector<std::string> lines;
+    size_t pos = 0;
+    while(pos <= txt.size())
+    {
+        size_t eol = txt.find('\n', pos);
+        if(eol == std::string::npos) { lines.push_back(txt.substr(pos)); break; }
+        std::string line = txt.substr(pos, eol - pos);
+        if(!line.empty() && line.back() == '\r') line.pop_back();
+        lines.push_back(line);
+        pos = eol + 1;
+    }
+
+    for(int c = 1; c <= 5; ++c)
+    {
+        size_t idx = (size_t)((c - 1) * 2);
+        if(idx + 1 >= lines.size()) break;
+        if(SavedChar[c].State > 1 && !lines[idx].empty())
+        {
+            s_charCustomPowerup[c] = lines[idx];
+            s_charCustomItemId[c] = std::atoi(lines[idx + 1].c_str());
+        }
+    }
+    for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
+    {
+        int ch = (int)Player[i].Character;
+        if(ch >= 1 && ch <= 5 && Player[i].State > 1)
+        {
+            s_sessionPowerup[i] = s_charCustomPowerup[ch];
+            s_sessionItemId[i] = s_charCustomItemId[ch];
+        }
+    }
+}
+
+void onClearGame()
+{
+    for(int c = 1; c <= 5; ++c) { s_charCustomPowerup[c].clear(); s_charCustomItemId[c] = 0; }
+    for(int i = 0; i < MAX_PLR_SLOTS; ++i)
+    {
+        s_sessionPowerup[i].clear();
+        s_sessionItemId[i] = 0;
+        s_customPowerup[i].clear();
+        s_customPowerupTexId[i] = 0;
+        s_customPowerupIniId[i] = 0;
+        s_customPowerupItemId[i] = 0;
+        s_hideSprite[i] = false;
+    }
 }
 
 } // namespace LuaEngine
