@@ -2044,58 +2044,6 @@ HARM_TYPE_VANISH = 9
 HARM_TYPE_TAIL = 10
 HARM_TYPE_SWORD = 11
 
-HARM_TYPE_EXT_HAMMER = 3
-function math.sign(x) if x > 0 then return 1 elseif x < 0 then return -1 else return 0 end end
-function math.clamp(x, a, b) return math.max(a, math.min(b, x)) end
-
-LegacyRNG = { generateNumber = function() return math.random() end }
-Shader = { fromFile = function() return {} end }
-Misc.multiResolveFile = function(...)
-    for _, name in ipairs({...}) do
-        local p = Misc.resolveFile(name)
-        if p then return p end
-    end
-    return nil
-end
-
-local _ColorMT
-_ColorMT = {
-    __concat = function(c, alpha)
-        return setmetatable({ r = c.r, g = c.g, b = c.b, a = alpha or 1 }, _ColorMT)
-    end
-}
-local function makeColor(r, g, b, a)
-    return setmetatable({ r = r or 1, g = g or 1, b = b or 1, a = a or 1 }, _ColorMT)
-end
-Color = {
-    white = makeColor(1, 1, 1, 1),
-    black = makeColor(0, 0, 0, 1),
-    red = makeColor(1, 0, 0, 1),
-    blue = makeColor(0, 0, 1, 1),
-    green = makeColor(0, 1, 0, 1),
-    fromHexRGB = function(hex)
-        local r = math.floor(hex / 65536) % 256
-        local g = math.floor(hex / 256) % 256
-        local b = hex % 256
-        return makeColor(r/255, g/255, b/255, 1)
-    end
-}
-
-local _listMT = {
-    __concat = function(a, b)
-        local res = setmetatable({}, _listMT)
-        for _, v in ipairs(a) do table.insert(res, v) end
-        for _, v in ipairs(b) do table.insert(res, v) end
-        return res
-    end
-}
-Block.SOLID = setmetatable({}, _listMT)
-Block.PLAYER = setmetatable({}, _listMT)
-Block.SOLID_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 end })
-Block.SLOPE_MAP = table.map{299,300,301,302,303,304,305,306,307,308,309,310,311,312,313,314,315,316,317,318,319,320,321,322,323,324,325,326,327,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358,359,360,361,362,363,364,365,366,367,368,369,370}
-Block.MEGA_SMASH_MAP = table.map{4, 60, 90, 188, 226, 293, 457}
-
-
 function table.map(t)
     local out = {}
     if type(t) == "table" then
@@ -2299,6 +2247,60 @@ Sprite = setmetatable({
         }, _SpriteMT)
     end
 })
+
+
+HARM_TYPE_EXT_HAMMER = 3
+function math.sign(x) if x > 0 then return 1 elseif x < 0 then return -1 else return 0 end end
+function math.clamp(x, a, b) return math.max(a, math.min(b, x)) end
+
+LegacyRNG = { generateNumber = function() return math.random() end }
+Shader = { fromFile = function() return {} end }
+Misc.multiResolveFile = function(...)
+    for _, name in ipairs({...}) do
+        local p = Misc.resolveFile(name)
+        if p then return p end
+    end
+    return nil
+end
+
+local _ColorMT
+_ColorMT = {
+    __concat = function(c, alpha)
+        return setmetatable({ r = c.r, g = c.g, b = c.b, a = alpha or 1 }, _ColorMT)
+    end
+}
+local function makeColor(r, g, b, a)
+    return setmetatable({ r = r or 1, g = g or 1, b = b or 1, a = a or 1 }, _ColorMT)
+end
+Color = {
+    white = makeColor(1, 1, 1, 1),
+    black = makeColor(0, 0, 0, 1),
+    red = makeColor(1, 0, 0, 1),
+    blue = makeColor(0, 0, 1, 1),
+    green = makeColor(0, 1, 0, 1),
+    fromHexRGB = function(hex)
+        local r = math.floor(hex / 65536) % 256
+        local g = math.floor(hex / 256) % 256
+        local b = hex % 256
+        return makeColor(r/255, g/255, b/255, 1)
+    end
+}
+
+local _listMT = {
+    __concat = function(a, b)
+        local res = setmetatable({}, _listMT)
+        for _, v in ipairs(a) do table.insert(res, v) end
+        for _, v in ipairs(b) do table.insert(res, v) end
+        return res
+    end
+}
+Block.SOLID = setmetatable({}, _listMT)
+Block.PLAYER = setmetatable({}, _listMT)
+Block.SOLID_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 end })
+Block.SLOPE_MAP = table.map{299,300,301,302,303,304,305,306,307,308,309,310,311,312,313,314,315,316,317,318,319,320,321,322,323,324,325,326,327,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358,359,360,361,362,363,364,365,366,367,368,369,370}
+Block.MEGA_SMASH_MAP = table.map{4, 60, 90, 188, 226, 293, 457}
+
+
 
 _XTechGlobalEvents = { onStart={}, onTick={}, onTickEnd={}, onDraw={}, onPlayerHurt={}, onPlayerHarm={}, onExit={}, onNPCKill={}, onPostNPCCollect={} }
 function registerEvent(tbl, evt, fnName)
@@ -3254,9 +3256,24 @@ bool onPlayerHurt(int plrIdx)
                 {
                     lua_newtable(s_L);
                     lua_pushboolean(s_L, 0); lua_setfield(s_L, -2, "cancelled");
+                    lua_pushvalue(s_L, -2);
+                    lua_pushvalue(s_L, -2);
                     pushPlayer(s_L, plrIdx);
+                    bool cancelled = false;
                     if(lua_pcall(s_L, 2, 0, 0) != 0)
                         reportError(s_L, "onPlayerHarm");
+                    else
+                    {
+                        lua_getfield(s_L, -1, "cancelled");
+                        cancelled = (lua_toboolean(s_L, -1) != 0);
+                        lua_pop(s_L, 1);
+                    }
+                    lua_pop(s_L, 2); // pop event, fn
+                    if(cancelled)
+                    {
+                        lua_pop(s_L, 2); // pop onPlayerHarm, _XTechGlobalEvents
+                        return true;
+                    }
                 }
                 else
                     lua_pop(s_L, 1);
