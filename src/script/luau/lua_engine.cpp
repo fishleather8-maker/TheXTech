@@ -37,6 +37,7 @@
 #include "effect.h"
 #include "eff_id.h"
 #include "sound.h"
+#include "gfx.h"
 #include "graphics.h"
 #include "core/render.h"
 #include "main/trees.h"
