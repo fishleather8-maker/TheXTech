@@ -526,8 +526,7 @@ static int l_plr_eq(lua_State* L)
 {
     PlrHandle* a = (PlrHandle*)luaL_checkudata(L, 1, "XTechPlayer");
     PlrHandle* b = (PlrHandle*)luaL_checkudata(L, 2, "XTechPlayer");
-    bool eq = (a && b) && ((a->uid != 0 && b->uid != 0) ? (a->uid == b->uid) : (a->idx == b->idx));
-    lua_pushboolean(L, eq ? 1 : 0);
+    lua_pushboolean(L, (a && b && a->idx == b->idx) ? 1 : 0);
     return 1;
 }
 
@@ -540,7 +539,8 @@ static int l_npc_eq(lua_State* L)
     }
     NpcHandle* a = (NpcHandle*)lua_touserdata(L, 1);
     NpcHandle* b = (NpcHandle*)lua_touserdata(L, 2);
-    lua_pushboolean(L, (a && b && a->idx == b->idx) ? 1 : 0);
+    bool eq = (a && b) && ((a->uid != 0 && b->uid != 0) ? (a->uid == b->uid) : (a->idx == b->idx));
+    lua_pushboolean(L, eq ? 1 : 0);
     return 1;
 }
 
@@ -558,6 +558,7 @@ static int l_plr_kill(lua_State* L)
     return 0;
 }
 
+static bool aabbOverlap(const Location_t& a, const Location_t& b);
 static bool plrTouchesFloor(const Player_t& p)
 {
     Location_t probe;
@@ -588,7 +589,6 @@ static int l_plr_isOnGround(lua_State* L)
 }
 
 
-static bool aabbOverlap(const Location_t& a, const Location_t& b);
 static int plrTouchesWall(const Player_t& p, int dir)
 {
     Location_t probe = p.Location;
