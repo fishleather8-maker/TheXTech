@@ -467,13 +467,9 @@ void UpdateGraphics2(bool skipRepaint)
 
 //        XRender::renderTexture(camX + WorldPlayer[1].Location.X, camY + WorldPlayer[1].Location.Y - 10 + WorldPlayer[1].Location.Height - WPHeight, WorldPlayer[1].Location.Width, WPHeight, GFXPlayerMask[WorldPlayer[1].Type], 0, WPHeight * WorldPlayer[1].Frame);
 //        XRender::renderTexture(camX + WorldPlayer[1].Location.X, camY + WorldPlayer[1].Location.Y - 10 + WorldPlayer[1].Location.Height - WPHeight, WorldPlayer[1].Location.Width, WPHeight, GFXPlayer[WorldPlayer[1].Type], 0, WPHeight * WorldPlayer[1].Frame);
-        int _wpDrawX = camX + s_round2int(WorldPlayer[1].Location.X);
-        int _wpDrawY = camY + s_round2int(WorldPlayer[1].Location.Y + WorldPlayer[1].Location.Height) - 10 - WPHeight;
-        int _wpW = (int)WorldPlayer[1].Location.Width;
-#ifdef THEXTECH_ENABLE_LUAU
-        if(!LuaEngine::drawWorldCustomPlayer(_wpDrawX, _wpDrawY, _wpW, WPHeight))
-#endif
-        XRender::renderTextureBasic(_wpDrawX, _wpDrawY, _wpW, WPHeight,
+        XRender::renderTextureBasic(camX + s_round2int(WorldPlayer[1].Location.X),
+                              camY + s_round2int(WorldPlayer[1].Location.Y + WorldPlayer[1].Location.Height) - 10 - WPHeight,
+                              (int)WorldPlayer[1].Location.Width, WPHeight,
                               GFXPlayerBMP[WorldPlayer[1].Type], 0, WPHeight * WorldPlayer[1].Frame);
 
         if(WorldPlayer[1].LevelIndex)

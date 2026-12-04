@@ -1557,6 +1557,9 @@ resume_TriggerLast:
         }
 
         SDL_assert_release(A > 0);
+#ifdef THEXTECH_ENABLE_LUAU
+        LuaEngine::onNpcSwapped(A, numNPCs);
+#endif
         NPC[A] = NPC[numNPCs];
         NPC[numNPCs] = NPC_t();
         numNPCs--;

@@ -21,6 +21,7 @@ namespace LuaEngine
     bool onTouchNPC(int npcIdx, int plrIdx);
     bool onHarmNPC(int npcIdx, int reason, int culprit);
     void onKillNPC(int npcIdx, int reason);
+    void onNpcSwapped(int dstIdx, int srcIdx);
     bool onPlayerHurt(int plrIdx);
     bool onDrawPlayer(Player_t& p, int Z, int sX, int sY, XTColor color);
     StdPicture* getCustomPlayerTexture(Player_t& p);

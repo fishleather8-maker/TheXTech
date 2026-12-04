@@ -33,6 +33,7 @@
 #include <SDL2/SDL_rwops.h>
 #include "player/player_effect.h"
 #include "sdl_proxy/sdl_stdinc.h"
+#include "sdl_proxy/mixer.h"
 #include "blocks.h"
 #include "effect.h"
 #include "eff_id.h"
@@ -239,7 +240,7 @@ static void ensureGlobalDirsCached()
     s_cachedAppPath = AppPath;
     s_globalDirs.clear();
     s_subDirCache.clear();
-    static const char* folders[] = {"", "scripts/", "LuaScriptsLib/", "powerups/", "graphics/npc/", "npc/"};
+    static const char* folders[] = {"", "scripts/", "LuaScriptsLib/", "powerups/", "graphics/npc/", "npc/", "sound/", "sounds/"};
     for(const char* fld : folders)
     {
         auto d = std::make_unique<DirListCI>();
@@ -332,6 +333,14 @@ int s_shootAnimTimer[MAX_PLR_SLOTS] = {};
 int s_hideNextDraw[MAX_PLR_SLOTS] = {};
 uint64_t s_npcUid[maxNPCs + 1] = {};
 uint64_t s_nextNpcUid = 1;
+std::unordered_map<uint64_t, int> s_uidToIdx;
+
+struct CustomSfxEntry { Mix_Chunk* chunk = nullptr; };
+std::vector<CustomSfxEntry> s_customSfx;
+std::unordered_map<std::string, int> s_customSfxCache;
+constexpr int MAX_SFX_CHANS = 64;
+uint64_t s_chanToken[MAX_SFX_CHANS] = {};
+uint64_t s_nextChanToken = 1;
 int s_prevFireCD[MAX_PLR_SLOTS] = {};
 
 static int loadPlayerIniCalib(const std::string& filename)
@@ -469,6 +478,17 @@ static void parseNpcIniFile(int id, const std::string& path)
 // ---- Userdata wrappers ----
 struct PlrHandle { int idx; };
 struct NpcHandle { int idx; uint64_t uid; };
+
+static inline int resolveNpcIdx(const NpcHandle* u)
+{
+    if(!u) return 0;
+    if(u->uid != 0)
+    {
+        auto it = s_uidToIdx.find(u->uid);
+        return (it != s_uidToIdx.end()) ? it->second : 0;
+    }
+    return u->idx;
+}
 struct BlkHandle { int idx; };
 
 static void pushPlayer(lua_State* L, int idx)
@@ -483,7 +503,7 @@ static void pushPlayer(lua_State* L, int idx)
 static void pushNPC(lua_State* L, int idx)
 {
     if(idx < 1 || idx > numNPCs) { lua_pushnil(L); return; }
-    if(s_npcUid[idx] == 0) s_npcUid[idx] = ++s_nextNpcUid;
+    if(s_npcUid[idx] == 0) { s_npcUid[idx] = ++s_nextNpcUid; s_uidToIdx[s_npcUid[idx]] = idx; }
     NpcHandle* u = (NpcHandle*)lua_newuserdata(L, sizeof(NpcHandle));
     u->idx = idx;
     u->uid = s_npcUid[idx];
@@ -506,7 +526,8 @@ static int l_plr_eq(lua_State* L)
 {
     PlrHandle* a = (PlrHandle*)luaL_checkudata(L, 1, "XTechPlayer");
     PlrHandle* b = (PlrHandle*)luaL_checkudata(L, 2, "XTechPlayer");
-    lua_pushboolean(L, (a && b && a->idx == b->idx) ? 1 : 0);
+    bool eq = (a && b) && ((a->uid != 0 && b->uid != 0) ? (a->uid == b->uid) : (a->idx == b->idx));
+    lua_pushboolean(L, eq ? 1 : 0);
     return 1;
 }
 
@@ -537,14 +558,31 @@ static int l_plr_kill(lua_State* L)
     return 0;
 }
 
+static bool plrTouchesFloor(const Player_t& p)
+{
+    Location_t probe;
+    probe.X = dToNum(numToD(p.Location.X) + 2.0);
+    probe.Width = dToNum(std::max(2.0, numToD(p.Location.Width) - 4.0));
+    probe.Y = dToNum(numToD(p.Location.Y) + numToD(p.Location.Height) - 1.0);
+    probe.Height = dToNum(4.0);
+    double feetY = numToD(p.Location.Y) + numToD(p.Location.Height);
+    for(int i = 1; i <= numBlock; ++i)
+    {
+        if(Block[i].Hidden || Block[i].Invis || BlockNoClipping[Block[i].Type]) continue;
+        if((BlockIsSizable[Block[i].Type] || BlockOnlyHitspot1[Block[i].Type]) && feetY > numToD(Block[i].Location.Y) + 8.0) continue;
+        if(aabbOverlap(probe, Block[i].Location)) return true;
+    }
+    return false;
+}
+
 static int l_plr_isOnGround(lua_State* L)
 {
     PlrHandle* u = (PlrHandle*)luaL_checkudata(L, 1, "XTechPlayer");
     if(u->idx < 1 || u->idx > numPlayers) { lua_pushboolean(L, 0); return 1; }
     const auto& p = Player[u->idx];
     double sy = numToD(p.Location.SpeedY);
-    bool ground = (p.CanJump || p.CanAltJump || p.StandingOnNPC != 0 || p.Slope != 0 ||
-                   ((sy >= -0.05 && sy <= 0.05) && p.Jump == 0));
+    bool flatTouch = (sy >= -0.05 && sy <= numToD(Physics.PlayerGravity) + 0.05 && p.Jump == 0 && (sy == 0.0 || plrTouchesFloor(p)));
+    bool ground = (p.StandingOnNPC != 0 || p.Slope != 0 || flatTouch);
     lua_pushboolean(L, ground ? 1 : 0);
     return 1;
 }
@@ -802,11 +840,12 @@ static int l_plr_newindex(lua_State* L)
 static int l_npc_kill(lua_State* L)
 {
     NpcHandle* u = (NpcHandle*)luaL_checkudata(L, 1, "XTechNPC");
+    int rIdx = resolveNpcIdx(u);
     int reason = (lua_gettop(L) >= 2 && !lua_isnil(L, 2)) ? (int)lua_tointeger(L, 2) : 9;
-    if(u->idx >= 1 && u->idx <= numNPCs && (u->uid == 0 || s_npcUid[u->idx] == u->uid))
+    if(rIdx >= 1 && rIdx <= numNPCs && (u->uid == 0 || s_npcUid[rIdx] == u->uid))
     {
-        NPC[u->idx].Killed = (vbint_t)reason;
-        NPCQueues::Killed.push_back(u->idx);
+        NPC[rIdx].Killed = (vbint_t)reason;
+        NPCQueues::Killed.push_back(rIdx);
     }
     return 0;
 }
@@ -814,10 +853,11 @@ static int l_npc_kill(lua_State* L)
 static int l_npc_harm(lua_State* L)
 {
     NpcHandle* u = (NpcHandle*)luaL_checkudata(L, 1, "XTechNPC");
+    int rIdx = resolveNpcIdx(u);
     int reason = (lua_gettop(L) >= 2 && !lua_isnil(L, 2)) ? (int)lua_tointeger(L, 2) : 3;
     int culprit = (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) ? (int)lua_tointeger(L, 3) : 1;
-    if(u->idx >= 1 && u->idx <= numNPCs)
-        NPCHit(u->idx, reason, culprit);
+    if(rIdx >= 1 && rIdx <= numNPCs)
+        NPCHit(rIdx, reason, culprit);
     return 0;
 }
 
@@ -833,19 +873,20 @@ static bool aabbOverlap(const Location_t& a, const Location_t& b)
 static int l_npc_collect(lua_State* L)
 {
     NpcHandle* u = (NpcHandle*)luaL_checkudata(L, 1, "XTechNPC");
+    int rIdx = resolveNpcIdx(u);
     int plrIdx = 1;
     if(lua_gettop(L) >= 2 && lua_isuserdata(L, 2))
     {
         PlrHandle* p = (PlrHandle*)lua_touserdata(L, 2);
         if(p) plrIdx = p->idx;
     }
-    if(u->idx >= 1 && u->idx <= numNPCs && NPC[u->idx].Killed == 0)
+    if(rIdx >= 1 && rIdx <= numNPCs && NPC[rIdx].Killed == 0)
     {
-        TouchBonus(plrIdx, u->idx);
-        if(NPC[u->idx].Killed == 0)
+        TouchBonus(plrIdx, rIdx);
+        if(NPC[rIdx].Killed == 0)
         {
-            NPC[u->idx].Killed = 9;
-            NPCQueues::Killed.push_back(u->idx);
+            NPC[rIdx].Killed = 9;
+            NPCQueues::Killed.push_back(rIdx);
         }
     }
     return 0;
@@ -854,12 +895,13 @@ static int l_npc_collect(lua_State* L)
 static int l_npc_transform(lua_State* L)
 {
     NpcHandle* u = (NpcHandle*)luaL_checkudata(L, 1, "XTechNPC");
+    int rIdx = resolveNpcIdx(u);
     int newId = (int)luaL_checkinteger(L, 2);
-    if(u->idx >= 1 && u->idx <= numNPCs && newId >= 1 && newId <= maxNPCType)
+    if(rIdx >= 1 && rIdx <= numNPCs && newId >= 1 && newId <= maxNPCType)
     {
-        NPC[u->idx].Type = NPCID(newId);
-        NPC[u->idx].Location.Width = (num_t)NPCTraits[newId].TWidth;
-        NPC[u->idx].Location.Height = (num_t)NPCTraits[newId].THeight;
+        NPC[rIdx].Type = NPCID(newId);
+        NPC[rIdx].Location.Width = (num_t)NPCTraits[newId].TWidth;
+        NPC[rIdx].Location.Height = (num_t)NPCTraits[newId].THeight;
     }
     return 0;
 }
@@ -889,8 +931,9 @@ static bool npcTouchesBlockEdge(const Location_t& loc, int side)
 static int l_npc_collidesWith(lua_State* L)
 {
     NpcHandle* u = (NpcHandle*)luaL_checkudata(L, 1, "XTechNPC");
-    if(u->idx < 1 || u->idx > numNPCs) { lua_pushboolean(L, 0); return 1; }
-    const Location_t& a = NPC[u->idx].Location;
+    int rIdx = resolveNpcIdx(u);
+    if(rIdx < 1 || rIdx > numNPCs) { lua_pushboolean(L, 0); return 1; }
+    const Location_t& a = NPC[rIdx].Location;
     if(lua_isuserdata(L, 2) && lua_getmetatable(L, 2))
     {
         luaL_getmetatable(L, "XTechPlayer");
@@ -914,9 +957,10 @@ static int l_npc_collidesWith(lua_State* L)
             if(isNpc)
             {
                 NpcHandle* n2 = (NpcHandle*)lua_touserdata(L, 2);
-                if(n2 && n2->idx >= 1 && n2->idx <= numNPCs)
+                int n2Idx = resolveNpcIdx(n2);
+                if(n2 && n2Idx >= 1 && n2Idx <= numNPCs)
                 {
-                    lua_pushboolean(L, aabbOverlap(a, NPC[n2->idx].Location));
+                    lua_pushboolean(L, aabbOverlap(a, NPC[n2Idx].Location));
                     return 1;
                 }
             }
@@ -929,11 +973,12 @@ static int l_npc_collidesWith(lua_State* L)
 static int l_npc_mem(lua_State* L)
 {
     NpcHandle* u = (NpcHandle*)luaL_checkudata(L, 1, "XTechNPC");
-    if(u->idx < 1 || u->idx > numNPCs) { lua_pushnumber(L, 0); return 1; }
+    int rIdx = resolveNpcIdx(u);
+    if(rIdx < 1 || rIdx > numNPCs) { lua_pushnumber(L, 0); return 1; }
     int off = (int)luaL_checkinteger(L, 2);
     int ftype = (int)luaL_checkinteger(L, 3);
     bool isSet = (lua_gettop(L) >= 4 && !lua_isnil(L, 4));
-    auto& n = NPC[u->idx];
+    auto& n = NPC[rIdx];
 
     auto retVal = [&](double val) -> int {
         if(ftype == 6) lua_pushboolean(L, val != 0.0);
@@ -956,14 +1001,15 @@ static int l_npc_mem(lua_State* L)
     case 0x13C: if(isSet) n.CantHurt = (vbint_t)inVal; return retVal(n.CantHurt);
     case 0x146: if(isSet) n.Section = (uint8_t)inVal; return retVal(n.Section);
     default:
-        if(isSet) s_npcMemExtra[u->idx][off] = inVal;
-        return retVal(s_npcMemExtra[u->idx][off]);
+        if(isSet) s_npcMemExtra[rIdx][off] = inVal;
+        return retVal(s_npcMemExtra[rIdx][off]);
     }
 }
 
 static int l_npc_index(lua_State* L)
 {
     NpcHandle* u = (NpcHandle*)luaL_checkudata(L, 1, "XTechNPC");
+    int rIdx = resolveNpcIdx(u);
     const char* k = luaL_checkstring(L, 2);
     if(strcmp(k, "kill") == 0) { lua_pushcfunction(L, l_npc_kill, "kill"); return 1; }
     if(strcmp(k, "harm") == 0) { lua_pushcfunction(L, l_npc_harm, "harm"); return 1; }
@@ -973,9 +1019,9 @@ static int l_npc_index(lua_State* L)
     if(strcmp(k, "transform") == 0) { lua_pushcfunction(L, l_npc_transform, "transform"); return 1; }
     if(strcmp(k, "mem") == 0) { lua_pushcfunction(L, l_npc_mem, "mem"); return 1; }
 
-    bool valid = (u->idx >= 1 && u->idx <= numNPCs && (u->uid == 0 || s_npcUid[u->idx] == u->uid));
+    bool valid = (rIdx >= 1 && rIdx <= numNPCs && (u->uid == 0 || s_npcUid[rIdx] == u->uid));
     if(strcmp(k, "isValid") == 0) { lua_pushboolean(L, valid); return 1; }
-    if(!valid || u->idx < 1 || u->idx > numNPCs)
+    if(!valid || rIdx < 1 || rIdx > numNPCs)
     {
         if(u->uid != 0)
         {
@@ -998,9 +1044,9 @@ static int l_npc_index(lua_State* L)
         lua_pushnil(L);
         return 1;
     }
-    const auto& n = NPC[u->idx];
+    const auto& n = NPC[rIdx];
 
-    if(strcmp(k, "idx") == 0) lua_pushinteger(L, u->idx);
+    if(strcmp(k, "idx") == 0) lua_pushinteger(L, rIdx);
     else if(strcmp(k, "id") == 0) lua_pushinteger(L, (int)n.Type);
     else if(strcmp(k, "x") == 0) lua_pushnumber(L, numToD(n.Location.X));
     else if(strcmp(k, "y") == 0) lua_pushnumber(L, numToD(n.Location.Y));
@@ -1041,14 +1087,14 @@ static int l_npc_index(lua_State* L)
     else if(strcmp(k, "layerName") == 0) lua_pushstring(L, "");
     else if(strcmp(k, "data") == 0)
     {
-        if(s_npcDataRef[u->idx] == XTECH_NOREF)
+        if(s_npcDataRef[rIdx] == XTECH_NOREF)
         {
             lua_newtable(L);
             lua_pushvalue(L, -1);
-            s_npcDataRef[u->idx] = refMake(L);
+            s_npcDataRef[rIdx] = refMake(L);
         }
         else
-            refGet(L, s_npcDataRef[u->idx]);
+            refGet(L, s_npcDataRef[rIdx]);
     }
     else
     {
@@ -1072,9 +1118,9 @@ static int l_npc_index(lua_State* L)
         }
         if(!foundProp)
         {
-            if(s_npcDataRef[u->idx] != XTECH_NOREF)
+            if(s_npcDataRef[rIdx] != XTECH_NOREF)
             {
-                refGet(L, s_npcDataRef[u->idx]);
+                refGet(L, s_npcDataRef[rIdx]);
                 lua_getfield(L, -1, k);
                 lua_remove(L, -2);
             }
@@ -1088,9 +1134,24 @@ static int l_npc_index(lua_State* L)
 static int l_npc_newindex(lua_State* L)
 {
     NpcHandle* u = (NpcHandle*)luaL_checkudata(L, 1, "XTechNPC");
-    if(u->idx < 1 || u->idx > numNPCs) return 0;
+    int rIdx = resolveNpcIdx(u);
     const char* k = luaL_checkstring(L, 2);
-    auto& n = NPC[u->idx];
+    if(rIdx < 1 || rIdx > numNPCs)
+    {
+        if(u->uid != 0 && strcmp(k, "canBeRemoved") == 0)
+        {
+            lua_getfield(L, LUA_REGISTRYINDEX, "_XTechNpcUidProps");
+            if(lua_isnil(L, -1)) { lua_pop(L, 1); lua_newtable(L); lua_pushvalue(L, -1); lua_setfield(L, LUA_REGISTRYINDEX, "_XTechNpcUidProps"); }
+            lua_pushnumber(L, (double)u->uid);
+            lua_gettable(L, -2);
+            if(!lua_istable(L, -1)) { lua_pop(L, 1); lua_newtable(L); lua_pushnumber(L, (double)u->uid); lua_pushvalue(L, -2); lua_settable(L, -4); }
+            lua_pushvalue(L, 3);
+            lua_setfield(L, -2, k);
+            lua_pop(L, 2);
+        }
+        return 0;
+    }
+    auto& n = NPC[rIdx];
 
     if(strcmp(k, "id") == 0) n.Type = NPCID((int)lua_tointeger(L, 3));
     else if(strcmp(k, "x") == 0) n.Location.X = dToNum(lua_tonumber(L, 3));
@@ -1123,8 +1184,8 @@ static int l_npc_newindex(lua_State* L)
     {
         if(u->uid == 0)
         {
-            if(s_npcUid[u->idx] == 0) s_npcUid[u->idx] = ++s_nextNpcUid;
-            u->uid = s_npcUid[u->idx];
+            if(s_npcUid[rIdx] == 0) { s_npcUid[rIdx] = ++s_nextNpcUid; s_uidToIdx[s_npcUid[rIdx]] = rIdx; }
+            u->uid = s_npcUid[rIdx];
         }
         lua_getfield(L, LUA_REGISTRYINDEX, "_XTechNpcUidProps");
         if(lua_isnil(L, -1))
@@ -1393,6 +1454,7 @@ static int l_NPC_spawn(lua_State* L)
     s_npcInited[idx] = false;
     s_npcLastType[idx] = id;
     s_npcUid[idx] = ++s_nextNpcUid;
+    s_uidToIdx[s_npcUid[idx]] = idx;
 
     pushNPC(L, idx);
     return 1;
@@ -1835,31 +1897,154 @@ static int l_Graphics_drawBox(lua_State* L)
     return 0;
 }
 
+static int loadCustomSfx(const std::string& rawName)
+{
+    if(rawName.empty()) return 0;
+    auto it = s_customSfxCache.find(rawName);
+    if(it != s_customSfxCache.end()) return it->second;
+
+    std::string p = resolveFileAny(rawName, true);
+    if(p.empty()) p = resolveFileAny("powerups/" + rawName, true);
+    if(p.empty()) p = resolveFileAny("sound/" + rawName, true);
+    if(p.empty()) p = resolveFileAny("sounds/" + rawName, true);
+    if(p.empty())
+    {
+        s_customSfxCache[rawName] = 0;
+        return 0;
+    }
+    SDL_RWops* rw = Files::open_file(p, "rb");
+    if(!rw) return 0;
+    Mix_Chunk* chunk = Mix_LoadWAV_RW(rw, 1);
+    if(!chunk)
+    {
+        pLogWarning("[Lua] Mix_LoadWAV_RW failed for %s: %s", p.c_str(), Mix_GetError());
+        return 0;
+    }
+    s_customSfx.push_back({chunk});
+    int id = (int)s_customSfx.size();
+    s_customSfxCache[rawName] = id;
+    return id;
+}
+
+static int l_SFX_stop_chan(lua_State* L)
+{
+    if(lua_istable(L, 1))
+    {
+        lua_getfield(L, 1, "_ch");
+        int ch = lua_isnumber(L, -1) ? (int)lua_tointeger(L, -1) : -1;
+        lua_pop(L, 1);
+        lua_getfield(L, 1, "_tok");
+        uint64_t tok = lua_isnumber(L, -1) ? (uint64_t)lua_tonumber(L, -1) : 0;
+        lua_pop(L, 1);
+        if(ch >= 0 && ch < MAX_SFX_CHANS && tok != 0 && s_chanToken[ch] == tok)
+        {
+            Mix_HaltChannel(ch);
+            s_chanToken[ch] = 0;
+        }
+    }
+    return 0;
+}
+
+static int l_SFX_open(lua_State* L)
+{
+    const char* fn = luaL_checkstring(L, 1);
+    int cid = loadCustomSfx(fn);
+    lua_newtable(L);
+    lua_pushinteger(L, cid); lua_setfield(L, -2, "_customSfxId");
+    lua_pushinteger(L, -1); lua_setfield(L, -2, "id");
+    lua_pushstring(L, fn); lua_setfield(L, -2, "path");
+    return 1;
+}
+
 static int l_SFX_play(lua_State* L)
 {
-    int id = 1;
-    if(lua_isnumber(L, 1)) id = (int)lua_tointeger(L, 1);
-    else if(lua_istable(L, 1))
-    {
-        lua_getfield(L, 1, "id");
-        if(lua_isnumber(L, -1)) id = (int)lua_tointeger(L, -1);
-        else
-        {
-            lua_pop(L, 1);
-            lua_getfield(L, 1, "sound");
-            if(lua_isnumber(L, -1)) id = (int)lua_tointeger(L, -1);
-            else if(lua_isstring(L, -1)) id = 35; // fallback sfx for custom .ogg path
-        }
-        lua_pop(L, 1);
-    }
+    int id = 0;
+    int customSfxId = 0;
     int loops = (lua_gettop(L) >= 2 && lua_isnumber(L, 2)) ? (int)lua_tointeger(L, 2) : 0;
     int vol = (lua_gettop(L) >= 3 && lua_isnumber(L, 3)) ? (int)lua_tointeger(L, 3) : 128;
-    if(id >= 1) PlaySound(id, loops, vol);
+
+    if(lua_isnumber(L, 1))
+    {
+        id = (int)lua_tointeger(L, 1);
+    }
+    else if(lua_isstring(L, 1))
+    {
+        customSfxId = loadCustomSfx(lua_tostring(L, 1));
+    }
+    else if(lua_istable(L, 1))
+    {
+        lua_getfield(L, 1, "loops");
+        if(lua_isnumber(L, -1)) loops = (int)lua_tointeger(L, -1);
+        lua_pop(L, 1);
+
+        lua_getfield(L, 1, "volume");
+        if(lua_isnumber(L, -1))
+        {
+            double v = lua_tonumber(L, -1);
+            vol = (v <= 1.0 && v >= 0.0) ? (int)(v * 128.0) : (int)v;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 1, "_customSfxId");
+        if(lua_isnumber(L, -1)) customSfxId = (int)lua_tointeger(L, -1);
+        lua_pop(L, 1);
+
+        if(customSfxId == 0)
+        {
+            lua_getfield(L, 1, "id");
+            if(lua_isnumber(L, -1)) id = (int)lua_tointeger(L, -1);
+            lua_pop(L, 1);
+        }
+
+        if(customSfxId == 0 && id <= 0)
+        {
+            lua_getfield(L, 1, "sound");
+            if(lua_isnumber(L, -1)) id = (int)lua_tointeger(L, -1);
+            else if(lua_isstring(L, -1)) customSfxId = loadCustomSfx(lua_tostring(L, -1));
+            else if(lua_istable(L, -1))
+            {
+                lua_getfield(L, -1, "_customSfxId");
+                if(lua_isnumber(L, -1)) customSfxId = (int)lua_tointeger(L, -1);
+                lua_pop(L, 1);
+                if(customSfxId == 0)
+                {
+                    lua_getfield(L, -1, "id");
+                    if(lua_isnumber(L, -1)) id = (int)lua_tointeger(L, -1);
+                    lua_pop(L, 1);
+                }
+                if(customSfxId == 0 && id <= 0)
+                {
+                    lua_getfield(L, -1, "path");
+                    if(lua_isstring(L, -1)) customSfxId = loadCustomSfx(lua_tostring(L, -1));
+                    lua_pop(L, 1);
+                }
+            }
+            lua_pop(L, 1);
+        }
+    }
+
+    int playedCh = -1;
+    uint64_t tok = 0;
+    if(customSfxId >= 1 && customSfxId <= (int)s_customSfx.size() && s_customSfx[customSfxId - 1].chunk)
+    {
+        int scaledVol = std::max(0, std::min(128, vol * (int)g_config.audio_sfx_volume / 100));
+        playedCh = Mix_PlayChannelVol(-1, s_customSfx[customSfxId - 1].chunk, loops, scaledVol);
+        if(playedCh >= 0 && playedCh < MAX_SFX_CHANS)
+        {
+            tok = ++s_nextChanToken;
+            s_chanToken[playedCh] = tok;
+        }
+    }
+    else if(id >= 1)
+    {
+        PlaySound(id, loops, vol);
+    }
+
     lua_newtable(L);
-    lua_pushcfunction(L, [](lua_State*) -> int { return 0; }, "stop");
-    lua_setfield(L, -2, "stop");
-    lua_pushcfunction(L, [](lua_State*) -> int { return 0; }, "pause");
-    lua_setfield(L, -2, "pause");
+    lua_pushinteger(L, playedCh); lua_setfield(L, -2, "_ch");
+    lua_pushnumber(L, (double)tok); lua_setfield(L, -2, "_tok");
+    lua_pushcfunction(L, l_SFX_stop_chan, "stop"); lua_setfield(L, -2, "stop");
+    lua_pushcfunction(L, l_SFX_stop_chan, "pause"); lua_setfield(L, -2, "pause");
     return 1;
 }
 
@@ -2140,7 +2325,7 @@ static void registerAPI(lua_State* L)
     lua_setglobal(L, "Graphics");
 
     // SFX, Effect, Misc, Camera, lunatime
-    lua_newtable(L); regFn(L, "play", l_SFX_play); lua_setglobal(L, "SFX");
+    lua_newtable(L); regFn(L, "play", l_SFX_play); regFn(L, "open", l_SFX_open); regFn(L, "create", l_SFX_play); lua_setglobal(L, "SFX");
     lua_newtable(L); regFn(L, "spawn", l_Effect_spawn); lua_setglobal(L, "Effect");
 
     lua_newtable(L);
@@ -2278,7 +2463,7 @@ Audio = {
     playSFX = function(id) SFX.play(id) end,
     SfxPlayCh = function(_, id) SFX.play(id) end,
     SfxPlayObj = function(o) SFX.play(o) end,
-    SfxOpen = function(path) return { id = 1, path = path } end
+    SfxOpen = function(path) return SFX.open(path) end
 }
 
 local _routines = {}
@@ -2310,8 +2495,7 @@ function _XTechTickRoutines()
 end
 
 Animation = { spawn = Effect.spawn }
-SFX.open = function(path) return { id = 1, path = path } end
-SFX.create = function() return { id = 1 } end
+-- SFX.open & SFX.create bound in C++ for real OGG/WAV playback
 
 Graphics.draw = function() end
 Graphics.glDraw = function() end
@@ -2346,7 +2530,13 @@ setmetatable(Graphics.sprites, {
     end
 })
 
-Misc.resolveSoundFile = Misc.resolveFile
+Misc.resolveSoundFile = function(path)
+    if not path then return nil end
+    return Misc.resolveFile(path)
+        or Misc.resolveFile("powerups/" .. path)
+        or Misc.resolveFile("sound/" .. path)
+        or Misc.resolveFile("sounds/" .. path)
+end
 Misc.cheatBuffer = function() return "" end
 Misc.isPaused = function() return false end
 Misc.listFiles = function() return {} end
@@ -2780,8 +2970,9 @@ function cp.setPowerup(name, p, silent)
     if not lib then return end
 
     if not silent then
-        if oldName and cp._powerups[oldName] and cp._powerups[oldName].items and cp._powerups[oldName].items[1] then
-            p.reservePowerup = cp._powerups[oldName].items[1]
+        local oldIt = (oldName and cp._powerups[oldName] and cp._powerups[oldName].items and cp._powerups[oldName].items[1]) or (oldName and p.customPowerupItem)
+        if oldIt and oldIt > 0 then
+            p.reservePowerup = oldIt
         elseif p.powerup >= 2 and VANILLA_ITEM_BY_STATE[p.powerup] then
             p.reservePowerup = VANILLA_ITEM_BY_STATE[p.powerup]
         end
@@ -2863,10 +3054,13 @@ function cp.addPowerup(name, libPath, items)
                     v:kill(9)
                     return true
                 end
-                p.customPowerupItem = v.id
                 cp.setPowerup(name, p, false)
                 p.customPowerupItem = v.id
+                local savedReserve = p.reservePowerup
                 _XTechDispatchEvent("onPostNPCCollect", v, p)
+                if v.forcedState == 2 and savedReserve > 0 and savedReserve ~= v.id and p.reservePowerup == 0 then
+                    p.reservePowerup = savedReserve
+                end
                 local isSmoke = (lib.forcedStateType == 2)
                 local snd = (type(lib.collectSounds) == "table" and lib.collectSounds.upgrade) or (isSmoke and 34 or 6)
                 SFX.play(snd)
@@ -2981,13 +3175,11 @@ end
 function _XTechRestorePowerup(name, plrIdx, itemId)
     local p = Player.get(plrIdx)
     if not p then return end
-    local savedReserve = p.reservePowerup
     if cp._powerups[name] then
-        cp.setPowerup(name, p, true) -- silent = true so it NEVER overwrites reservePowerup!
+        local savedInv = p.reservePowerup
+        cp.setPowerup(name, p, true)
+        p.reservePowerup = savedInv
         if itemId and itemId > 0 then p.customPowerupItem = itemId end
-    end
-    if savedReserve and savedReserve > 0 then
-        p.reservePowerup = savedReserve
     end
 end
 
@@ -3222,6 +3414,19 @@ void unload()
     s_images.clear();
     s_playerCalibs.clear();
     s_imageCache.clear();
+    s_uidToIdx.clear();
+    for(int ch = 0; ch < MAX_SFX_CHANS; ++ch)
+    {
+        if(s_chanToken[ch] != 0)
+        {
+            Mix_HaltChannel(ch);
+            s_chanToken[ch] = 0;
+        }
+    }
+    for(auto& cs : s_customSfx)
+        if(cs.chunk) Mix_FreeChunk(cs.chunk);
+    s_customSfx.clear();
+    s_customSfxCache.clear();
     for(int i = 0; i < MAX_PLR_SLOTS; ++i)
     {
         s_plrDataRef[i] = XTECH_NOREF;
@@ -3399,6 +3604,9 @@ void onLevelLoad()
                 lua_pushinteger(s_L, cpItem);
                 if(lua_pcall(s_L, 3, 0, 0) != 0)
                     reportError(s_L, "restoreSessCP");
+                s_lastWatchState[i] = (int)Player[i].State;
+                s_lastWatchHeld[i] = (int)Player[i].HeldBonus;
+                s_lastWatchCp[i] = s_sessionPowerup[i];
             }
             else lua_pop(s_L, 1);
         }
@@ -3545,6 +3753,7 @@ void onTickNPC(int npcIdx)
         s_npcInited[npcIdx] = false;
         s_npcLastType[npcIdx] = id;
         s_npcUid[npcIdx] = ++s_nextNpcUid;
+        s_uidToIdx[s_npcUid[npcIdx]] = npcIdx;
     }
 
     auto it = s_npcCallbacks.find(id);
@@ -3718,6 +3927,7 @@ void onKillNPC(int npcIdx, int reason)
     }
     else
         lua_pop(s_L, 1);
+    if(s_npcUid[npcIdx] != 0) s_uidToIdx.erase(s_npcUid[npcIdx]);
     s_npcUid[npcIdx] = 0;
 }
 
@@ -3980,7 +4190,7 @@ void onLoadGame(const std::string& worldFilePath, int saveSlot)
             int hb = std::atoi(lines[idx + 3].c_str());
             if(st >= 1 && st <= numStates && st > (int)SavedChar[c].State)
                 SavedChar[c].State = (uint8_t)st;
-            if(hb > 0 && hb <= maxNPCType && SavedChar[c].HeldBonus == 0)
+            if(hb >= 0 && hb <= maxNPCType)
                 SavedChar[c].HeldBonus = (uint16_t)hb;
             s_charState[c] = (int)SavedChar[c].State;
             s_charHeldBonus[c] = (int)SavedChar[c].HeldBonus;
@@ -4145,6 +4355,37 @@ void drawWorldCustomHud(int screenLeft, int screenTop, int screenW)
             XRender::renderTextureBasic(x + 22 - w / 2, y + 22 - h / 2, w, h, *icon, 0, 0);
         }
     }
+}
+
+
+void onNpcSwapped(int dstIdx, int srcIdx)
+{
+    if(dstIdx == srcIdx || dstIdx < 1 || srcIdx < 1 || dstIdx > maxNPCs || srcIdx > maxNPCs)
+        return;
+
+    if(s_npcUid[dstIdx] != 0)
+        s_uidToIdx.erase(s_npcUid[dstIdx]);
+
+    s_npcUid[dstIdx] = s_npcUid[srcIdx];
+    s_npcUid[srcIdx] = 0;
+    if(s_npcUid[dstIdx] != 0)
+        s_uidToIdx[s_npcUid[dstIdx]] = dstIdx;
+
+    s_npcInited[dstIdx] = s_npcInited[srcIdx];
+    s_npcInited[srcIdx] = false;
+
+    s_npcLastType[dstIdx] = s_npcLastType[srcIdx];
+    s_npcLastType[srcIdx] = 0;
+
+    s_npcMemExtra[dstIdx] = std::move(s_npcMemExtra[srcIdx]);
+    s_npcMemExtra[srcIdx].clear();
+
+    if(s_L)
+        refFree(s_L, s_npcDataRef[dstIdx]);
+    else
+        s_npcDataRef[dstIdx] = XTECH_NOREF;
+    s_npcDataRef[dstIdx] = s_npcDataRef[srcIdx];
+    s_npcDataRef[srcIdx] = XTECH_NOREF;
 }
 
 } // namespace LuaEngine
