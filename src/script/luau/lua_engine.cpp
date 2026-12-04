@@ -643,7 +643,7 @@ static int l_plr_index(lua_State* L)
     if(strcmp(k, "kill") == 0) { lua_pushcfunction(L, l_plr_kill, "kill"); return 1; }
     if(strcmp(k, "setFrame") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
         PlrHandle* u = (PlrHandle*)luaL_checkudata(LL, 1, "XTechPlayer");
-        if(u->idx >= 1 && u->idx <= numPlayers) int fr = (int)lua_tointeger(LL, 2); Player[u->idx].Frame = (vbint_t)fr; if((fr >= 50 || fr <= -50) && u->idx < MAX_PLR_SLOTS) s_hideNextDraw[u->idx] = 2;
+        if(u->idx >= 1 && u->idx <= numPlayers) { int fr = (int)lua_tointeger(LL, 2); Player[u->idx].Frame = (vbint_t)fr; if((fr >= 50 || fr <= -50) && u->idx < MAX_PLR_SLOTS) s_hideNextDraw[u->idx] = 2; }
         return 0;
     }, "setFrame"); return 1; }
     if(strcmp(k, "getCurrentPlayerSetting") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
