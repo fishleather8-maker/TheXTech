@@ -28,14 +28,11 @@
 #include "npc_traits.h"
 #include "npc/npc_queues.h"
 #include "player.h"
+#include "main/menu_main.h"
 #include "config.h"
 #include <SDL2/SDL_rwops.h>
 #ifdef THEXTECH_ENABLE_SDL_NET
-#endif // #ifdef THEXTECH_ENABLE_SDL_NET
-#ifdef THEXTECH_ENABLE_SDL_NET
-#else // #ifdef THEXTECH_ENABLE_SDL_NET
-#endif // #ifdef THEXTECH_ENABLE_SDL_NET
-#include "player/player_effect.h"
+#else // #include "player/player_effect.h"
 #include "sdl_proxy/sdl_stdinc.h"
 #include "blocks.h"
 #include "effect.h"
@@ -3093,7 +3090,7 @@ void saveCustomPowerupsToDisk()
             s_charCustomItemId[ch] = s_sessionItemId[i];
         }
     }
-    if(selSave > 0 && selWorld > 0 && !SelectWorld[selWorld].WorldFilePath.empty())
+    if(selSave > 0 && selWorld > 0 && selWorld < (int)SelectWorld.size() && !SelectWorld[selWorld].WorldFilePath.empty())
         writeCpFile(SelectWorld[selWorld].WorldFilePath, selSave);
 }
 
