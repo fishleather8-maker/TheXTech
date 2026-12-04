@@ -14,6 +14,7 @@
 #include <lualib.h>
 
 #include <Utils/files.h>
+#include <AppPath/app_path.h>
 #include <Utils/dir_list_ci.h>
 #include <Logger/logger.h>
 #include <fmt_format_ne.h>
@@ -326,6 +327,9 @@ static std::vector<PlayerCalib> s_playerCalibs;
 static int s_customPowerupIniId[MAX_PLR_SLOTS] = {};
 static int s_customPowerupItemId[MAX_PLR_SLOTS] = {};
 int s_shootAnimTimer[MAX_PLR_SLOTS] = {};
+int s_hideNextDraw[MAX_PLR_SLOTS] = {};
+uint64_t s_npcUid[maxNPCs + 1] = {};
+uint64_t s_nextNpcUid = 1;
 int s_prevFireCD[MAX_PLR_SLOTS] = {};
 
 static int loadPlayerIniCalib(const std::string& filename)
@@ -462,7 +466,7 @@ static void parseNpcIniFile(int id, const std::string& path)
 
 // ---- Userdata wrappers ----
 struct PlrHandle { int idx; };
-struct NpcHandle { int idx; };
+struct NpcHandle { int idx; uint64_t uid; };
 struct BlkHandle { int idx; };
 
 static void pushPlayer(lua_State* L, int idx)
@@ -477,8 +481,10 @@ static void pushPlayer(lua_State* L, int idx)
 static void pushNPC(lua_State* L, int idx)
 {
     if(idx < 1 || idx > numNPCs) { lua_pushnil(L); return; }
+    if(s_npcUid[idx] == 0) s_npcUid[idx] = ++s_nextNpcUid;
     NpcHandle* u = (NpcHandle*)lua_newuserdata(L, sizeof(NpcHandle));
     u->idx = idx;
+    u->uid = s_npcUid[idx];
     luaL_getmetatable(L, "XTechNPC");
     lua_setmetatable(L, -2);
 }
@@ -637,7 +643,7 @@ static int l_plr_index(lua_State* L)
     if(strcmp(k, "kill") == 0) { lua_pushcfunction(L, l_plr_kill, "kill"); return 1; }
     if(strcmp(k, "setFrame") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
         PlrHandle* u = (PlrHandle*)luaL_checkudata(LL, 1, "XTechPlayer");
-        if(u->idx >= 1 && u->idx <= numPlayers) Player[u->idx].Frame = (vbint_t)lua_tointeger(LL, 2);
+        if(u->idx >= 1 && u->idx <= numPlayers) int fr = (int)lua_tointeger(LL, 2); Player[u->idx].Frame = (vbint_t)fr; if((fr >= 50 || fr <= -50) && u->idx < MAX_PLR_SLOTS) s_hideNextDraw[u->idx] = 2;
         return 0;
     }, "setFrame"); return 1; }
     if(strcmp(k, "getCurrentPlayerSetting") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
@@ -765,7 +771,7 @@ static int l_plr_newindex(lua_State* L)
     else if(strcmp(k, "character") == 0) { p.Character = (vbint_t)lua_tointeger(L, 3); SizeCheck(p); }
     else if(strcmp(k, "mount") == 0) p.Mount = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "mountType") == 0) p.MountType = (vbint_t)lua_tointeger(L, 3);
-    else if(strcmp(k, "frame") == 0) p.Frame = (vbint_t)lua_tointeger(L, 3);
+    else if(strcmp(k, "frame") == 0) { int fr = (int)lua_tointeger(L, 3); p.Frame = (vbint_t)fr; if(fr >= 50 || fr <= -50) s_hideNextDraw[slot] = 2; }
     else if(strcmp(k, "immune") == 0) p.Immune = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "invincibility") == 0) p.InvincibilityTime = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "forcedState") == 0) p.Effect = static_cast<decltype(p.Effect)>((int)lua_tointeger(L, 3));
@@ -793,9 +799,10 @@ static int l_npc_kill(lua_State* L)
 {
     NpcHandle* u = (NpcHandle*)luaL_checkudata(L, 1, "XTechNPC");
     int reason = (lua_gettop(L) >= 2 && !lua_isnil(L, 2)) ? (int)lua_tointeger(L, 2) : 9;
-    if(u->idx >= 1 && u->idx <= numNPCs)
+    if(u->idx >= 1 && u->idx <= numNPCs && (u->uid == 0 || s_npcUid[u->idx] == u->uid))
     {
-        KillNPC(u->idx, reason);
+        NPC[u->idx].Killed = (vbint_t)reason;
+        NPCQueues::Killed.push_back(u->idx);
     }
     return 0;
 }
@@ -956,7 +963,7 @@ static int l_npc_index(lua_State* L)
     if(strcmp(k, "transform") == 0) { lua_pushcfunction(L, l_npc_transform, "transform"); return 1; }
     if(strcmp(k, "mem") == 0) { lua_pushcfunction(L, l_npc_mem, "mem"); return 1; }
 
-    bool valid = (u->idx >= 1 && u->idx <= numNPCs);
+    bool valid = (u->idx >= 1 && u->idx <= numNPCs && (u->uid == 0 || s_npcUid[u->idx] == u->uid) && NPC[u->idx].Killed == 0);
     if(strcmp(k, "isValid") == 0) { lua_pushboolean(L, valid); return 1; }
     if(u->idx < 1 || u->idx > numNPCs) { lua_pushnil(L); return 1; }
     const auto& n = NPC[u->idx];
@@ -1093,13 +1100,12 @@ static int l_blk_remove(lua_State* L)
 {
     BlkHandle* u = (BlkHandle*)luaL_checkudata(L, 1, "XTechBlock");
     int idx = u->idx;
-    if(idx < 1 || idx > numBlock) return 0;
-    bool effect = (lua_gettop(L) >= 2) ? (lua_toboolean(L, 2) != 0) : true;
+    if(idx < 1 || idx > numBlock || Block[idx].Hidden) return 0;
+    bool effect = (lua_gettop(L) >= 2 && !lua_isnil(L, 2)) ? (lua_toboolean(L, 2) != 0) : true;
     if(effect)
-    {
-        NewEffect(EFFID_SMOKE_S5, Block[idx].Location);
-    }
-    
+        SafelyKillBlock(idx);
+    else
+        KillBlock(idx, false);
     return 0;
 }
 
@@ -1318,6 +1324,7 @@ static int l_NPC_spawn(lua_State* L)
     s_npcMemExtra[idx].clear();
     s_npcInited[idx] = false;
     s_npcLastType[idx] = id;
+    s_npcUid[idx] = ++s_nextNpcUid;
 
     pushNPC(L, idx);
     return 1;
@@ -2296,7 +2303,7 @@ Particles = {
 
 Block.config = setmetatable({}, {
     __index = function(_, id)
-        local smash = (id == 4 or id == 60 or id == 90 or id == 188 or id == 226 or id == 293) and 3 or 0
+        local smash = (id == 4 or id == 60 or id == 90 or id == 186 or id == 188 or id == 226 or id == 293 or id == 457 or id == 526 or id == 668 or id == 669 or id == 721) and 3 or 0
         local bump = (id == 5 or id == 8 or id == 88 or id == 193)
         local fslope = (id >= 299 and id <= 335) and 1 or 0
         local cslope = (id >= 336 and id <= 370) and 1 or 0
@@ -2454,7 +2461,7 @@ Block.SOLID = setmetatable({}, _listMT)
 Block.PLAYER = setmetatable({}, _listMT)
 Block.SOLID_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 end })
 Block.SLOPE_MAP = table.map{299,300,301,302,303,304,305,306,307,308,309,310,311,312,313,314,315,316,317,318,319,320,321,322,323,324,325,326,327,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358,359,360,361,362,363,364,365,366,367,368,369,370}
-Block.MEGA_SMASH_MAP = table.map{4, 60, 90, 188, 226, 293, 457, 668, 669}
+Block.MEGA_SMASH_MAP = table.map{4, 60, 90, 186, 188, 226, 293, 457, 526, 668, 669, 721}
 -- Helper to prevent destroying non-smashable solid ground
 function Block.isSmashable(id)
     return Block.MEGA_SMASH_MAP[id] or (Block.config[id] and Block.config[id].smashable and Block.config[id].smashable >= 3)
@@ -2462,7 +2469,7 @@ end
 
 
 
-_XTechGlobalEvents = { onStart={}, onTick={}, onTickEnd={}, onDraw={}, onPlayerHurt={}, onPlayerHarm={}, onExit={}, onNPCKill={}, onPostNPCCollect={} }
+_XTechGlobalEvents = { onStart={}, onTick={}, onTickEnd={}, onDraw={}, onPlayerHurt={}, onPlayerHarm={}, onExit={}, onNPCKill={}, onPostNPCKill={}, onPostNPCCollect={} }
 function registerEvent(tbl, evt, fnName)
     if type(tbl) ~= "table" or not evt then return end
     local f = tbl[fnName or evt]
@@ -2499,8 +2506,16 @@ local v_methods = {
     end
 }
 v_mt = {
-    __add = function(a, b) return vector.v2(a.x + b.x, a.y + b.y) end,
-    __sub = function(a, b) return vector.v2(a.x - b.x, a.y - b.y) end,
+    __add = function(a, b)
+        if type(a) == "number" then return vector.v2(a + (b.x or 0), a + (b.y or 0)) end
+        if type(b) == "number" then return vector.v2((a.x or 0) + b, (a.y or 0) + b) end
+        return vector.v2((a.x or 0) + (b.x or 0), (a.y or 0) + (b.y or 0))
+    end,
+    __sub = function(a, b)
+        if type(a) == "number" then return vector.v2(a - (b.x or 0), a - (b.y or 0)) end
+        if type(b) == "number" then return vector.v2((a.x or 0) - b, (a.y or 0) - b) end
+        return vector.v2((a.x or 0) - (b.x or 0), (a.y or 0) - (b.y or 0))
+    end,
     __mul = function(a, b)
         if type(a) == "number" then return vector.v2(a * b.x, a * b.y) end
         if type(b) == "number" then return vector.v2(a.x * b, a.y * b) end
@@ -2593,7 +2608,18 @@ local colliders = {}
 colliders.NPC = 1
 colliders.BLOCK = 2
 function colliders.FILTER_COL_NPC_DEF(v) return v and not v.friendly and not v.isHidden end
-function colliders.Rect(x, y, w, h, rot) return colliders.Box(x - w*0.5, y - h*0.5, w, h) end
+local function _colBounds(c)
+    if not c or not c.x or not c.y then return nil end
+    local w = c.width or (c.radius and c.radius * 2) or 0
+    local h = c.height or (c.radius and c.radius * 2) or 0
+    if c.type == "rect" then
+        return c.x - w * 0.5, c.y - h * 0.5, w, h
+    end
+    return c.x, c.y, w, h
+end
+function colliders.Rect(x, y, w, h, rot)
+    return {x=x, y=y, width=w, height=h, type="rect", collide=function(self, o) return colliders.collide(self, o) end}
+end
 function colliders.Box(x, y, w, h)
     return {x=x, y=y, width=w, height=h, type="box", collide=function(self, o) return colliders.collide(self, o) end}
 end
@@ -2604,14 +2630,17 @@ function colliders.getHitbox(o)
     return colliders.Box(o.x, o.y, o.width, o.height)
 end
 function colliders.collide(a, b)
-    if not a or not b then return false end
-    return a.x < b.x + b.width and a.x + a.width > b.x and a.y < b.y + b.height and a.y + a.height > b.y
+    local ax, ay, aw, ah = _colBounds(a)
+    local bx, by, bw, bh = _colBounds(b)
+    if not ax or not bx then return false end
+    return ax < bx + bw and ax + aw > bx and ay < by + bh and ay + ah > by
 end
 function colliders.getColliding(args)
     local out = {}
     if not args or not args.a then return out end
-    local box = args.a
-    local x1, y1, x2, y2 = box.x, box.y, box.x + box.width, box.y + box.height
+    local bx, by, bw, bh = _colBounds(args.a)
+    if not bx then return out end
+    local x1, y1, x2, y2 = bx, by, bx + bw, by + bh
     local list
     if args.btype == colliders.BLOCK then
         list = Block.getIntersecting(x1, y1, x2, y2)
@@ -3036,9 +3065,25 @@ static std::string getCpSavePathForWorld(const std::string& worldFilePath, int s
     return makeGameSavePath(worldFilePath, fmt::sprintf_ne("xtech_cp_%d.txt", saveSlot));
 }
 
+static void writeCpFile(const std::string& worldFilePath, int saveSlot)
+{
+    std::string path = getCpSavePathForWorld(worldFilePath, saveSlot);
+    if(path.empty()) return;
+    std::string data;
+    for(int c = 1; c <= 5; ++c)
+    {
+        data += s_charCustomPowerup[c] + "\n" + std::to_string(s_charCustomItemId[c]) + "\n";
+    }
+    FILE* fp = Files::utf8_fopen(path.c_str(), "wb");
+    if(!fp) return;
+    std::fwrite(data.data(), 1, data.size(), fp);
+    std::fflush(fp);
+    std::fclose(fp);
+    AppPathManager::syncFs();
+}
+
 void saveCustomPowerupsToDisk()
 {
-    // Sync active players to per-character cache in RAM
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
     {
         int ch = (int)Player[i].Character;
@@ -3048,6 +3093,8 @@ void saveCustomPowerupsToDisk()
             s_charCustomItemId[ch] = s_sessionItemId[i];
         }
     }
+    if(selSave > 0 && selWorld > 0 && !SelectWorld[selWorld].WorldFilePath.empty())
+        writeCpFile(SelectWorld[selWorld].WorldFilePath, selSave);
 }
 
 std::string _xtech_get_custom_powerup(int slot) { return (slot >= 0 && slot < MAX_PLR_SLOTS) ? s_customPowerup[slot] : ""; }
@@ -3091,6 +3138,7 @@ void unload()
         s_npcDataRef[i] = XTECH_NOREF;
         s_npcInited[i] = false;
         s_npcLastType[i] = 0;
+        s_npcUid[i] = 0;
         s_npcMemExtra[i].clear();
     }
     if(s_savedOrigPhys)
@@ -3143,7 +3191,8 @@ void onWorldLoad()
         }
     }
 
-    s_statusMsg = fmt::sprintf_ne("World Lua ON | map:%s", mapLoaded ? "YES" : "NO");
+    std::string curCp = (numPlayers >= 1) ? (!s_sessionPowerup[1].empty() ? s_sessionPowerup[1] : (Player[1].Character >= 1 && Player[1].Character <= 5 ? s_charCustomPowerup[Player[1].Character] : "")) : "";
+    s_statusMsg = fmt::sprintf_ne("World Lua ON | map:%s%s%s", mapLoaded ? "YES" : "NO", curCp.empty() ? "" : " | CP:", curCp.c_str());
     s_statusTimer = 180;
     s_loaded = true;
     dispatchGlobalEvent("onStart");
@@ -3330,6 +3379,7 @@ void onDraw()
         return;
     dispatchGlobalEvent("onDraw");
     callGlobalVoid("onDraw");
+    for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i) { if(s_hideNextDraw[i] > 0) s_hideNextDraw[i]--; }
     if(s_statusTimer > 0 && !s_statusMsg.empty())
         SuperPrint(s_statusMsg, 4, 16, 42, XTColor(110, 255, 130, 230));
     if(s_errorTimer > 0 && !s_lastError.empty())
@@ -3347,6 +3397,7 @@ void onTickNPC(int npcIdx)
         s_npcMemExtra[npcIdx].clear();
         s_npcInited[npcIdx] = false;
         s_npcLastType[npcIdx] = id;
+        s_npcUid[npcIdx] = ++s_nextNpcUid;
     }
 
     auto it = s_npcCallbacks.find(id);
@@ -3481,6 +3532,7 @@ void onDrawNPC(int npcIdx)
 void onKillNPC(int npcIdx, int reason)
 {
     if(!s_L || npcIdx < 1 || npcIdx > numNPCs) return;
+    s_npcUid[npcIdx] = 0;
     lua_getglobal(s_L, "_XTechDispatchEvent");
     if(lua_isfunction(s_L, -1))
     {
@@ -3507,6 +3559,19 @@ void onKillNPC(int npcIdx, int reason)
         if(lua_pcall(s_L, 2, 0, 0) != 0)
             reportError(s_L, "onKillNPC");
     }
+    lua_getglobal(s_L, "_XTechDispatchEvent");
+    if(lua_isfunction(s_L, -1))
+    {
+        lua_pushstring(s_L, "onPostNPCKill");
+        pushNPC(s_L, npcIdx);
+        lua_pushinteger(s_L, reason);
+        if(lua_pcall(s_L, 3, 1, 0) != 0)
+            reportError(s_L, "onPostNPCKill");
+        else
+            lua_pop(s_L, 1);
+    }
+    else
+        lua_pop(s_L, 1);
 }
 
 bool onPlayerHurt(int plrIdx)
@@ -3611,7 +3676,7 @@ bool onDrawPlayer(Player_t& p, int Z, int sX, int sY, XTColor color)
         if(&Player[i] == &p) { plrIdx = i; break; }
     }
     int slot = (plrIdx < MAX_PLR_SLOTS) ? plrIdx : 0;
-    bool skipVanilla = s_hideSprite[slot] || (p.Frame >= 50 || p.Frame <= -50);
+    bool skipVanilla = s_hideSprite[slot] || (s_hideNextDraw[slot] > 0) || (p.Frame >= 50 || p.Frame <= -50);
 
     if(!s_L) return skipVanilla;
     lua_getglobal(s_L, "onDrawPlayer");
@@ -3689,22 +3754,24 @@ void onVanillaTouchBonusEnd(int plrIdx, int npcType)
 
 void onSaveGame(const std::string& worldFilePath, int saveSlot)
 {
-    saveCustomPowerupsToDisk();
-    std::string path = getCpSavePathForWorld(worldFilePath, saveSlot);
-    if(path.empty()) return;
-
-    std::string data;
+    for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
+    {
+        int ch = (int)Player[i].Character;
+        if(ch >= 1 && ch <= 5)
+        {
+            s_charCustomPowerup[ch] = s_sessionPowerup[i];
+            s_charCustomItemId[ch] = s_sessionItemId[i];
+        }
+    }
     for(int c = 1; c <= 5; ++c)
     {
         if(SavedChar[c].State <= 1)
-            data += "\n0\n";
-        else
-            data += s_charCustomPowerup[c] + "\n" + std::to_string(s_charCustomItemId[c]) + "\n";
+        {
+            s_charCustomPowerup[c].clear();
+            s_charCustomItemId[c] = 0;
+        }
     }
-    SDL_RWops* rw = Files::open_file(path, "w");
-    if(!rw) return;
-    SDL_RWwrite(rw, data.data(), 1, data.size());
-    SDL_RWclose(rw);
+    writeCpFile(worldFilePath, saveSlot);
 }
 
 void onLoadGame(const std::string& worldFilePath, int saveSlot)
@@ -3734,17 +3801,20 @@ void onLoadGame(const std::string& worldFilePath, int saveSlot)
     {
         size_t idx = (size_t)((c - 1) * 2);
         if(idx + 1 >= lines.size()) break;
-        if(SavedChar[c].State > 1 && !lines[idx].empty())
+        if(!lines[idx].empty())
         {
             s_charCustomPowerup[c] = lines[idx];
             s_charCustomItemId[c] = std::atoi(lines[idx + 1].c_str());
+            if(SavedChar[c].State <= 1)
+                SavedChar[c].State = 2;
         }
     }
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
     {
         int ch = (int)Player[i].Character;
-        if(ch >= 1 && ch <= 5 && Player[i].State > 1)
+        if(ch >= 1 && ch <= 5 && !s_charCustomPowerup[ch].empty())
         {
+            if(Player[i].State <= 1) Player[i].State = 2;
             s_sessionPowerup[i] = s_charCustomPowerup[ch];
             s_sessionItemId[i] = s_charCustomItemId[ch];
         }

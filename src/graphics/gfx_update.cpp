@@ -489,7 +489,7 @@ void DrawWarningNPC(int Z, num_t camX, num_t camY, int A)
     g_stats.renderedNPCs++;
 #ifdef THEXTECH_ENABLE_LUAU
     LuaEngine::onDrawNPC(A);
-    if(NPC[A].Frame < 0)
+    if(NPC[A].Killed != 0 || NPC[A].Frame < 0)
         return;
 #endif
 
