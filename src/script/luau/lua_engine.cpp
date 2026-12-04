@@ -31,8 +31,7 @@
 #include "main/menu_main.h"
 #include "config.h"
 #include <SDL2/SDL_rwops.h>
-#ifdef THEXTECH_ENABLE_SDL_NET
-#else // #include "player/player_effect.h"
+#include "player/player_effect.h"
 #include "sdl_proxy/sdl_stdinc.h"
 #include "blocks.h"
 #include "effect.h"
