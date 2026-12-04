@@ -3090,7 +3090,7 @@ void saveCustomPowerupsToDisk()
             s_charCustomItemId[ch] = s_sessionItemId[i];
         }
     }
-    if(selSave > 0 && selWorld > 0 && selWorld < (int)SelectWorld.size() && !SelectWorld[selWorld].WorldFilePath.empty())
+    if(selSave > 0 && selWorld >= 0 && selWorld < (int)SelectWorld.size() && !SelectWorld[selWorld].WorldFilePath.empty())
         writeCpFile(SelectWorld[selWorld].WorldFilePath, selSave);
 }
 
