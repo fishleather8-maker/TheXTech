@@ -143,6 +143,11 @@ std::string s_sessionPowerup[MAX_PLR_SLOTS];
 int s_sessionItemId[MAX_PLR_SLOTS] = {};
 std::string s_charCustomPowerup[6];
 int s_charCustomItemId[6] = {};
+int s_charState[6] = {};
+int s_charHeldBonus[6] = {};
+int s_lastWatchState[MAX_PLR_SLOTS] = {};
+int s_lastWatchHeld[MAX_PLR_SLOTS] = {};
+std::string s_lastWatchCp[MAX_PLR_SLOTS];
 std::string s_customPowerup[MAX_PLR_SLOTS];
 int s_customPowerupTexId[MAX_PLR_SLOTS] = {};
 bool s_hideSprite[MAX_PLR_SLOTS] = {};
@@ -587,7 +592,7 @@ static int l_plr_mem(lua_State* L)
     case 0x40: if(isSet) p.FlyCount = (vbint_t)inVal; return retVal(p.FlyCount);
     case 0x54: return retVal(p.Direction);
     case 0x10E: return retVal(p.MountOffsetY);
-    case 0x118: if(isSet && inVal > 0) { s_shootAnimTimer[slot] = 8; p.FireBallCD2 = 8; } return retVal(s_shootAnimTimer[slot] > 0 ? 110 : 0);
+    case 0x118: if(isSet && inVal > 0) { s_shootAnimTimer[slot] = 14; p.FireBallCD2 = 14; } return retVal(s_shootAnimTimer[slot] > 0 ? 110 : 0);
     case 0x11C: if(isSet) p.Jump = (vbint_t)inVal; return retVal(p.Jump);
     case 0x142: if(isSet) p.Immune2 = (inVal != 0); return retVal(p.Immune2 ? 1 : 0);
     case 0x148: return retVal(plrTouchesWall(p, -1));
@@ -867,6 +872,12 @@ static bool npcTouchesBlockEdge(const Location_t& loc, int side)
     for(int i = 1; i <= numBlock; ++i)
     {
         if(Block[i].Hidden || Block[i].Invis || BlockNoClipping[Block[i].Type]) continue;
+        int bt = Block[i].Type;
+        if(BlockIsSizable[bt] || BlockOnlyHitspot1[bt])
+        {
+            if(side != 3) continue;
+            if(numToD(loc.Y) + numToD(loc.Height) > numToD(Block[i].Location.Y) + 10.0) continue;
+        }
         if(aabbOverlap(probe, Block[i].Location)) return true;
     }
     return false;
@@ -959,9 +970,31 @@ static int l_npc_index(lua_State* L)
     if(strcmp(k, "transform") == 0) { lua_pushcfunction(L, l_npc_transform, "transform"); return 1; }
     if(strcmp(k, "mem") == 0) { lua_pushcfunction(L, l_npc_mem, "mem"); return 1; }
 
-    bool valid = (u->idx >= 1 && u->idx <= numNPCs && (u->uid == 0 || s_npcUid[u->idx] == u->uid) && NPC[u->idx].Killed == 0);
+    bool valid = (u->idx >= 1 && u->idx <= numNPCs && (u->uid == 0 || s_npcUid[u->idx] == u->uid));
     if(strcmp(k, "isValid") == 0) { lua_pushboolean(L, valid); return 1; }
-    if(u->idx < 1 || u->idx > numNPCs) { lua_pushnil(L); return 1; }
+    if(!valid || u->idx < 1 || u->idx > numNPCs)
+    {
+        if(u->uid != 0)
+        {
+            lua_getfield(L, LUA_REGISTRYINDEX, "_XTechNpcUidProps");
+            if(lua_istable(L, -1))
+            {
+                lua_pushnumber(L, (double)u->uid);
+                lua_gettable(L, -2);
+                if(lua_istable(L, -1))
+                {
+                    lua_getfield(L, -1, k);
+                    lua_remove(L, -2);
+                    lua_remove(L, -2);
+                    return 1;
+                }
+                lua_pop(L, 1);
+            }
+            lua_pop(L, 1);
+        }
+        lua_pushnil(L);
+        return 1;
+    }
     const auto& n = NPC[u->idx];
 
     if(strcmp(k, "idx") == 0) lua_pushinteger(L, u->idx);
@@ -1016,14 +1049,35 @@ static int l_npc_index(lua_State* L)
     }
     else
     {
-        if(s_npcDataRef[u->idx] != XTECH_NOREF)
+        bool foundProp = false;
+        if(u->uid != 0)
         {
-            refGet(L, s_npcDataRef[u->idx]);
-            lua_getfield(L, -1, k);
-            lua_remove(L, -2);
+            lua_getfield(L, LUA_REGISTRYINDEX, "_XTechNpcUidProps");
+            if(lua_istable(L, -1))
+            {
+                lua_pushnumber(L, (double)u->uid);
+                lua_gettable(L, -2);
+                if(lua_istable(L, -1))
+                {
+                    lua_getfield(L, -1, k);
+                    if(!lua_isnil(L, -1)) { foundProp = true; lua_remove(L, -2); lua_remove(L, -2); }
+                    else lua_pop(L, 3);
+                }
+                else lua_pop(L, 2);
+            }
+            else lua_pop(L, 1);
         }
-        else
-            lua_pushnil(L);
+        if(!foundProp)
+        {
+            if(s_npcDataRef[u->idx] != XTECH_NOREF)
+            {
+                refGet(L, s_npcDataRef[u->idx]);
+                lua_getfield(L, -1, k);
+                lua_remove(L, -2);
+            }
+            else
+                lua_pushnil(L);
+        }
     }
     return 1;
 }
@@ -1064,17 +1118,32 @@ static int l_npc_newindex(lua_State* L)
     else if(strcmp(k, "forcedState") == 0) n.Effect = static_cast<decltype(n.Effect)>((int)lua_tointeger(L, 3));
     else
     {
-        if(s_npcDataRef[u->idx] == XTECH_NOREF)
+        if(u->uid == 0)
         {
+            if(s_npcUid[u->idx] == 0) s_npcUid[u->idx] = ++s_nextNpcUid;
+            u->uid = s_npcUid[u->idx];
+        }
+        lua_getfield(L, LUA_REGISTRYINDEX, "_XTechNpcUidProps");
+        if(lua_isnil(L, -1))
+        {
+            lua_pop(L, 1);
             lua_newtable(L);
             lua_pushvalue(L, -1);
-            s_npcDataRef[u->idx] = refMake(L);
+            lua_setfield(L, LUA_REGISTRYINDEX, "_XTechNpcUidProps");
         }
-        else
-            refGet(L, s_npcDataRef[u->idx]);
+        lua_pushnumber(L, (double)u->uid);
+        lua_gettable(L, -2);
+        if(!lua_istable(L, -1))
+        {
+            lua_pop(L, 1);
+            lua_newtable(L);
+            lua_pushnumber(L, (double)u->uid);
+            lua_pushvalue(L, -2);
+            lua_settable(L, -4);
+        }
         lua_pushvalue(L, 3);
         lua_setfield(L, -2, k);
-        lua_pop(L, 1);
+        lua_pop(L, 2);
     }
     return 0;
 }
@@ -1534,6 +1603,7 @@ static int l_Block_getIntersecting(lua_State* L)
     for(int i = 1; i <= numBlock; ++i)
     {
         if(Block[i].Hidden || Block[i].Invis || BlockNoClipping[Block[i].Type]) continue;
+        if(BlockIsSizable[Block[i].Type] || BlockOnlyHitspot1[Block[i].Type]) continue;
         if(aabbOverlap(box, Block[i].Location))
         {
             pushBlock(L, i);
@@ -2644,7 +2714,7 @@ function colliders.getColliding(args)
         list = NPC.getIntersecting(x1, y1, x2, y2)
     end
     for _, obj in ipairs(list) do
-        if not args.filter or args.filter(obj) then
+        if obj ~= args.a and (not args.filter or args.filter(obj)) then
             table.insert(out, obj)
         end
     end
@@ -3068,7 +3138,10 @@ static void writeCpFile(const std::string& worldFilePath, int saveSlot)
     std::string data;
     for(int c = 1; c <= 5; ++c)
     {
-        data += s_charCustomPowerup[c] + "\n" + std::to_string(s_charCustomItemId[c]) + "\n";
+        data += s_charCustomPowerup[c] + "\n"
+             + std::to_string(s_charCustomItemId[c]) + "\n"
+             + std::to_string(s_charState[c]) + "\n"
+             + std::to_string(s_charHeldBonus[c]) + "\n";
     }
     FILE* fp = Files::utf8_fopen(path.c_str(), "wb");
     if(!fp) return;
@@ -3087,6 +3160,8 @@ void saveCustomPowerupsToDisk()
         {
             s_charCustomPowerup[ch] = s_sessionPowerup[i];
             s_charCustomItemId[ch] = s_sessionItemId[i];
+            s_charState[ch] = (int)Player[i].State;
+            s_charHeldBonus[ch] = (int)Player[i].HeldBonus;
         }
     }
     if(selSave > 0 && selWorld >= 0 && selWorld < (int)SelectWorld.size() && !SelectWorld[selWorld].WorldFilePath.empty())
@@ -3171,6 +3246,10 @@ void onWorldLoad()
     luaL_openlibs(s_L);
     registerAPI(s_L);
 
+    // Load custom powerup definitions on World Map so icons & sprites work on World Map too!
+    for(int id = firstCustomNPCType; id <= maxNPCType; ++id)
+        loadNpcScript(s_L, id);
+
     // Look for map.luau / map.lua in episode folder
     std::string mapScript = resolveFileAny("map.luau", false);
     if(mapScript.empty()) mapScript = resolveFileAny("map.lua", false);
@@ -3184,6 +3263,33 @@ void onWorldLoad()
                 reportError(s_L, "map");
             else
                 mapLoaded = true;
+        }
+    }
+
+    // Restore custom powerup textures if returning from level to World Map
+    for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
+    {
+        if(Player[i].State <= 1) continue;
+        std::string cpName = s_sessionPowerup[i];
+        int cpItem = s_sessionItemId[i];
+        int ch = (int)Player[i].Character;
+        if(cpName.empty() && ch >= 1 && ch <= 5)
+        {
+            cpName = s_charCustomPowerup[ch];
+            cpItem = s_charCustomItemId[ch];
+        }
+        if(!cpName.empty())
+        {
+            lua_getglobal(s_L, "_XTechRestorePowerup");
+            if(lua_isfunction(s_L, -1))
+            {
+                lua_pushstring(s_L, cpName.c_str());
+                lua_pushinteger(s_L, i);
+                lua_pushinteger(s_L, cpItem);
+                if(lua_pcall(s_L, 3, 0, 0) != 0)
+                    reportError(s_L, "restoreWorldCP");
+            }
+            else lua_pop(s_L, 1);
         }
     }
 
@@ -3353,9 +3459,30 @@ void onTickEnd()
         if(s_shootAnimTimer[i] > 0)
         {
             if(!Player[i].Duck && Player[i].Mount == 0 && Player[i].Frame < 50 && Player[i].Frame > -50)
-                Player[i].Frame = (s_shootAnimTimer[i] > 4) ? 11 : 12;
+                Player[i].Frame = (s_shootAnimTimer[i] > 7) ? 11 : 12;
             s_shootAnimTimer[i]--;
         }
+    }
+
+    // Auto-persist State, HeldBonus (Inventory), and CustomPowerup immediately on any change
+    if(numPlayers >= 1)
+    {
+        bool changed = false;
+        for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
+        {
+            if(Player[i].Dead) continue;
+            if((int)Player[i].State != s_lastWatchState[i] ||
+               (int)Player[i].HeldBonus != s_lastWatchHeld[i] ||
+               s_sessionPowerup[i] != s_lastWatchCp[i])
+            {
+                s_lastWatchState[i] = (int)Player[i].State;
+                s_lastWatchHeld[i] = (int)Player[i].HeldBonus;
+                s_lastWatchCp[i] = s_sessionPowerup[i];
+                changed = true;
+            }
+        }
+        if(changed)
+            saveCustomPowerupsToDisk();
     }
 
     // Update previous key state at end of frame so KEYS_PRESSED lasts exactly 1 frame
@@ -3528,7 +3655,6 @@ void onDrawNPC(int npcIdx)
 void onKillNPC(int npcIdx, int reason)
 {
     if(!s_L || npcIdx < 1 || npcIdx > numNPCs) return;
-    s_npcUid[npcIdx] = 0;
     lua_getglobal(s_L, "_XTechDispatchEvent");
     if(lua_isfunction(s_L, -1))
     {
@@ -3568,6 +3694,7 @@ void onKillNPC(int npcIdx, int reason)
     }
     else
         lua_pop(s_L, 1);
+    s_npcUid[npcIdx] = 0;
 }
 
 bool onPlayerHurt(int plrIdx)
@@ -3750,6 +3877,16 @@ void onVanillaTouchBonusEnd(int plrIdx, int npcType)
 
 void onSaveGame(const std::string& worldFilePath, int saveSlot)
 {
+    for(int c = 1; c <= 5; ++c)
+    {
+        s_charState[c] = (int)SavedChar[c].State;
+        s_charHeldBonus[c] = (int)SavedChar[c].HeldBonus;
+        if(SavedChar[c].State <= 1)
+        {
+            s_charCustomPowerup[c].clear();
+            s_charCustomItemId[c] = 0;
+        }
+    }
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
     {
         int ch = (int)Player[i].Character;
@@ -3757,14 +3894,8 @@ void onSaveGame(const std::string& worldFilePath, int saveSlot)
         {
             s_charCustomPowerup[ch] = s_sessionPowerup[i];
             s_charCustomItemId[ch] = s_sessionItemId[i];
-        }
-    }
-    for(int c = 1; c <= 5; ++c)
-    {
-        if(SavedChar[c].State <= 1)
-        {
-            s_charCustomPowerup[c].clear();
-            s_charCustomItemId[c] = 0;
+            s_charState[ch] = (int)Player[i].State;
+            s_charHeldBonus[ch] = (int)Player[i].HeldBonus;
         }
     }
     writeCpFile(worldFilePath, saveSlot);
@@ -3772,15 +3903,29 @@ void onSaveGame(const std::string& worldFilePath, int saveSlot)
 
 void onLoadGame(const std::string& worldFilePath, int saveSlot)
 {
-    for(int c = 1; c <= 5; ++c) { s_charCustomPowerup[c].clear(); s_charCustomItemId[c] = 0; }
+    for(int c = 1; c <= 5; ++c) { s_charCustomPowerup[c].clear(); s_charCustomItemId[c] = 0; s_charState[c] = (int)SavedChar[c].State; s_charHeldBonus[c] = (int)SavedChar[c].HeldBonus; }
     for(int i = 0; i < MAX_PLR_SLOTS; ++i) { s_sessionPowerup[i].clear(); s_sessionItemId[i] = 0; }
 
     std::string path = getCpSavePathForWorld(worldFilePath, saveSlot);
     if(path.empty()) return;
-    Files::Data d = Files::load_file(path);
-    if(d.empty()) return;
 
-    std::string txt(d.c_str(), d.size());
+    std::string txt;
+    FILE* fp = Files::utf8_fopen(path.c_str(), "rb");
+    if(fp)
+    {
+        char buf[1024];
+        size_t n = 0;
+        while((n = std::fread(buf, 1, sizeof(buf), fp)) > 0)
+            txt.append(buf, n);
+        std::fclose(fp);
+    }
+    else
+    {
+        Files::Data d = Files::load_file(path);
+        if(!d.empty()) txt.assign(d.c_str(), d.size());
+    }
+    if(txt.empty()) return;
+
     std::vector<std::string> lines;
     size_t pos = 0;
     while(pos <= txt.size())
@@ -3793,9 +3938,10 @@ void onLoadGame(const std::string& worldFilePath, int saveSlot)
         pos = eol + 1;
     }
 
+    int stride = (lines.size() >= 20) ? 4 : 2;
     for(int c = 1; c <= 5; ++c)
     {
-        size_t idx = (size_t)((c - 1) * 2);
+        size_t idx = (size_t)((c - 1) * stride);
         if(idx + 1 >= lines.size()) break;
         if(!lines[idx].empty())
         {
@@ -3804,22 +3950,51 @@ void onLoadGame(const std::string& worldFilePath, int saveSlot)
             if(SavedChar[c].State <= 1)
                 SavedChar[c].State = 2;
         }
+        if(stride == 4 && idx + 3 < lines.size())
+        {
+            int st = std::atoi(lines[idx + 2].c_str());
+            int hb = std::atoi(lines[idx + 3].c_str());
+            if(st >= 1 && st <= numStates && st > (int)SavedChar[c].State)
+                SavedChar[c].State = (uint8_t)st;
+            if(hb > 0 && hb <= maxNPCType && SavedChar[c].HeldBonus == 0)
+                SavedChar[c].HeldBonus = (uint16_t)hb;
+            s_charState[c] = (int)SavedChar[c].State;
+            s_charHeldBonus[c] = (int)SavedChar[c].HeldBonus;
+        }
     }
+
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
     {
         int ch = (int)Player[i].Character;
-        if(ch >= 1 && ch <= 5 && !s_charCustomPowerup[ch].empty())
+        if(ch >= 1 && ch <= 5)
         {
-            if(Player[i].State <= 1) Player[i].State = 2;
+            Player[i] = SavedChar[ch];
             s_sessionPowerup[i] = s_charCustomPowerup[ch];
             s_sessionItemId[i] = s_charCustomItemId[ch];
+            s_lastWatchState[i] = (int)Player[i].State;
+            s_lastWatchHeld[i] = (int)Player[i].HeldBonus;
+            s_lastWatchCp[i] = s_sessionPowerup[i];
+
+            if(s_L && !s_sessionPowerup[i].empty())
+            {
+                lua_getglobal(s_L, "_XTechRestorePowerup");
+                if(lua_isfunction(s_L, -1))
+                {
+                    lua_pushstring(s_L, s_sessionPowerup[i].c_str());
+                    lua_pushinteger(s_L, i);
+                    lua_pushinteger(s_L, s_sessionItemId[i]);
+                    if(lua_pcall(s_L, 3, 0, 0) != 0)
+                        reportError(s_L, "restoreLoadCP");
+                }
+                else lua_pop(s_L, 1);
+            }
         }
     }
 }
 
 void onClearGame()
 {
-    for(int c = 1; c <= 5; ++c) { s_charCustomPowerup[c].clear(); s_charCustomItemId[c] = 0; }
+    for(int c = 1; c <= 5; ++c) { s_charCustomPowerup[c].clear(); s_charCustomItemId[c] = 0; s_charState[c] = 1; s_charHeldBonus[c] = 0; }
     for(int i = 0; i < MAX_PLR_SLOTS; ++i)
     {
         s_sessionPowerup[i].clear();
@@ -3829,6 +4004,121 @@ void onClearGame()
         s_customPowerupIniId[i] = 0;
         s_customPowerupItemId[i] = 0;
         s_hideSprite[i] = false;
+        s_lastWatchState[i] = 0;
+        s_lastWatchHeld[i] = 0;
+        s_lastWatchCp[i].clear();
+    }
+}
+
+static StdPicture* getOrLoadNpcIcon(int npcId)
+{
+    if(npcId <= 0 || npcId > maxNPCType) return nullptr;
+    if(GFXNPCBMP[npcId].inited) return &GFXNPCBMP[npcId];
+    static std::unordered_map<int, std::unique_ptr<StdPicture>> s_worldNpcIcons;
+    auto it = s_worldNpcIcons.find(npcId);
+    if(it != s_worldNpcIcons.end())
+        return it->second->inited ? it->second.get() : nullptr;
+    std::string p = resolveFileAny(fmt::sprintf_ne("npc-%d.png", npcId), true);
+    if(p.empty())
+    {
+        s_worldNpcIcons[npcId] = std::make_unique<StdPicture>();
+        return nullptr;
+    }
+    auto pic = std::make_unique<StdPicture>();
+    XRender::lazyLoadPicture(*pic, p);
+    StdPicture* raw = pic.get();
+    s_worldNpcIcons[npcId] = std::move(pic);
+    return raw->inited ? raw : nullptr;
+}
+
+bool drawWorldCustomPlayer(int drawX, int drawY, int wpW, int wpH)
+{
+    if(numPlayers < 1) return false;
+    int texId = s_customPowerupTexId[1];
+    if(texId < 1 || texId > (int)s_images.size()) return false;
+    StdPicture& pic = *s_images[texId - 1];
+    if(!pic.inited || pic.w < 100 || pic.h < 100) return false;
+
+    int wf = (int)WorldPlayer[1].Frame;
+    int step = wf & 1;
+    int col = 5, row = step;
+    int dir = wf / 2; // 0=down, 1=left, 2=up, 3=right
+    if(dir == 0)      { col = 4; row = 9; }           // front-facing frame 0
+    else if(dir == 1) { col = 4; row = 8 - step; }    // left walking 1..2
+    else if(dir == 2) { col = 7; row = 4 + step; }    // up climbing 25..26
+    else              { col = 5; row = step; }        // right walking 1..2
+
+    int sx = col * 100 + 26;
+    int sy = row * 100 + 18;
+    int sw = 48;
+    int sh = 64;
+
+    int iniId = s_customPowerupIniId[1];
+    if(iniId >= 1 && iniId <= (int)s_playerCalibs.size())
+    {
+        const auto& cal = s_playerCalibs[iniId - 1];
+        auto it = cal.frames.find(col * 10 + row);
+        if(it != cal.frames.end() && it->second.valid)
+        {
+            int cw = (cal.width > 0) ? cal.width : 24;
+            int ch = (cal.height > 0) ? cal.height : 54;
+            sx = col * 100 + std::max(0, it->second.offX - 8);
+            sy = row * 100 + std::max(0, it->second.offY - 6);
+            sw = std::min(100 - (sx - col * 100), cw + 16);
+            sh = std::min(100 - (sy - row * 100), ch + 10);
+        }
+    }
+
+    int dstW = 30;
+    int dstH = 40;
+    int dx = drawX + (wpW - dstW) / 2;
+    int dy = drawY + wpH - dstH - (step * 2);
+    XRender::renderTextureScaleEx(dx, dy, dstW, dstH, pic, sx, sy, sw, sh, 0, nullptr, X_FLIP_NONE, XTColor(255, 255, 255, 255));
+    return true;
+}
+
+void drawWorldCustomHud(int screenLeft, int screenTop, int screenW)
+{
+    if(numPlayers < 1) return;
+    int held = (int)Player[1].HeldBonus;
+    int cpItem = s_customPowerupItemId[1];
+    if(cpItem <= 0 && !s_sessionPowerup[1].empty())
+        cpItem = s_sessionItemId[1];
+
+    int x = screenLeft + screenW - 64;
+    int y = screenTop + 8;
+
+    // 1. Draw Inventory Box (HeldBonus) on World Map!
+    if(held > 0)
+    {
+        if(GFX.Container[0].inited)
+            XRender::renderTextureBasic(x, y, GFX.Container[0]);
+        else
+            XRender::renderRect(x, y, 52, 52, XTColor(0, 0, 0, 180), true);
+        if(StdPicture* icon = getOrLoadNpcIcon(held))
+        {
+            int w = (NPCWidthGFX(held) > 0) ? NPCWidthGFX(held) : NPCWidth(held);
+            int h = (NPCHeightGFX(held) > 0) ? NPCHeightGFX(held) : NPCHeight(held);
+            if(w <= 0 || w > 48) w = std::min(32, icon->w);
+            if(h <= 0 || h > 48) h = std::min(32, icon->h);
+            XRender::renderTextureBasic(x + 26 - w / 2, y + 26 - h / 2, w, h, *icon, 0, 0);
+        }
+        x -= 60;
+    }
+
+    // 2. Draw Active Custom Powerup Badge on World Map!
+    if(!s_customPowerup[1].empty() && cpItem > 0)
+    {
+        XRender::renderRect(x, y, 44, 44, XTColor(20, 20, 40, 190), true);
+        XRender::renderRect(x, y, 44, 44, XTColor(255, 215, 0, 230), false);
+        if(StdPicture* icon = getOrLoadNpcIcon(cpItem))
+        {
+            int w = (NPCWidthGFX(cpItem) > 0) ? NPCWidthGFX(cpItem) : NPCWidth(cpItem);
+            int h = (NPCHeightGFX(cpItem) > 0) ? NPCHeightGFX(cpItem) : NPCHeight(cpItem);
+            if(w <= 0 || w > 38) w = std::min(32, icon->w);
+            if(h <= 0 || h > 38) h = std::min(32, icon->h);
+            XRender::renderTextureBasic(x + 22 - w / 2, y + 22 - h / 2, w, h, *icon, 0, 0);
+        }
     }
 }
 

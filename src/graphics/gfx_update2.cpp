@@ -23,6 +23,9 @@
 #include <fontman/font_manager.h>
 
 #include "../globals.h"
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include "../gfx.h"
 #include "../frame_timer.h"
 #include "../graphics.h"
@@ -464,9 +467,13 @@ void UpdateGraphics2(bool skipRepaint)
 
 //        XRender::renderTexture(camX + WorldPlayer[1].Location.X, camY + WorldPlayer[1].Location.Y - 10 + WorldPlayer[1].Location.Height - WPHeight, WorldPlayer[1].Location.Width, WPHeight, GFXPlayerMask[WorldPlayer[1].Type], 0, WPHeight * WorldPlayer[1].Frame);
 //        XRender::renderTexture(camX + WorldPlayer[1].Location.X, camY + WorldPlayer[1].Location.Y - 10 + WorldPlayer[1].Location.Height - WPHeight, WorldPlayer[1].Location.Width, WPHeight, GFXPlayer[WorldPlayer[1].Type], 0, WPHeight * WorldPlayer[1].Frame);
-        XRender::renderTextureBasic(camX + s_round2int(WorldPlayer[1].Location.X),
-                              camY + s_round2int(WorldPlayer[1].Location.Y + WorldPlayer[1].Location.Height) - 10 - WPHeight,
-                              (int)WorldPlayer[1].Location.Width, WPHeight,
+        int _wpDrawX = camX + s_round2int(WorldPlayer[1].Location.X);
+        int _wpDrawY = camY + s_round2int(WorldPlayer[1].Location.Y + WorldPlayer[1].Location.Height) - 10 - WPHeight;
+        int _wpW = (int)WorldPlayer[1].Location.Width;
+#ifdef THEXTECH_ENABLE_LUAU
+        if(!LuaEngine::drawWorldCustomPlayer(_wpDrawX, _wpDrawY, _wpW, WPHeight))
+#endif
+        XRender::renderTextureBasic(_wpDrawX, _wpDrawY, _wpW, WPHeight,
                               GFXPlayerBMP[WorldPlayer[1].Type], 0, WPHeight * WorldPlayer[1].Frame);
 
         if(WorldPlayer[1].LevelIndex)
@@ -518,6 +525,9 @@ void UpdateGraphics2(bool skipRepaint)
 
 //        XRender::renderTexture(0, 0, 800, 130, GFX.Interface[4], 0, 0);
         DrawWorldMapFrame(vScreen[Z]);
+#ifdef THEXTECH_ENABLE_LUAU
+        LuaEngine::drawWorldCustomHud(vScreen[Z].ScreenLeft, vScreen[Z].ScreenTop, vScreen[Z].Width);
+#endif
 
 
         int pX = vScreen[Z].ScreenLeft + 32 - 64 + 48;

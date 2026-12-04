@@ -29,6 +29,8 @@ namespace LuaEngine
     void onSaveGame(const std::string& worldFilePath, int saveSlot);
     void onLoadGame(const std::string& worldFilePath, int saveSlot);
     void onClearGame();
+    bool drawWorldCustomPlayer(int drawX, int drawY, int wpW, int wpH);
+    void drawWorldCustomHud(int screenLeft, int screenTop, int screenW);
 }
 
 #endif
