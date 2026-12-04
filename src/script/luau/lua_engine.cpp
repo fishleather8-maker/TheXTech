@@ -542,7 +542,9 @@ static int l_plr_isOnGround(lua_State* L)
     PlrHandle* u = (PlrHandle*)luaL_checkudata(L, 1, "XTechPlayer");
     if(u->idx < 1 || u->idx > numPlayers) { lua_pushboolean(L, 0); return 1; }
     const auto& p = Player[u->idx];
-    bool ground = (p.StandingOnNPC != 0 || p.Slope != 0 || (numToD(p.Location.SpeedY) == 0.0 && p.Jump == 0));
+    double sy = numToD(p.Location.SpeedY);
+    bool ground = (p.CanJump || p.CanAltJump || p.StandingOnNPC != 0 || p.Slope != 0 ||
+                   ((sy >= -0.05 && sy <= 0.05) && p.Jump == 0));
     lua_pushboolean(L, ground ? 1 : 0);
     return 1;
 }
@@ -2889,6 +2891,23 @@ end
 function _XTechPowerupsTick()
     if _XTechTickRoutines then _XTechTickRoutines() end
     for _, p in ipairs(Player.get()) do
+        -- Auto-replenish Cloud Flower clouds when landing on ground!
+        if p.data and p.data.cloudFlower and type(p.data.cloudFlower.clouds) == "table" then
+            local clds = p.data.cloudFlower.clouds
+            local onG = p:isOnGround() and (not p.standingNPC or p.standingNPC.id ~= 852)
+            for i = #clds, 1, -1 do
+                local cn = clds[i]
+                if not cn or not cn.isValid or cn.killed ~= 0 or cn.despawnTimer <= 0 or cn.canBeRemoved then
+                    cn.canBeRemoved = true
+                    if onG then
+                        table.remove(clds, i)
+                    end
+                end
+            end
+            if onG and #clds == 0 then
+                p.data.cloudFlower.canSummon = true
+            end
+        end
         local name = cp.getCurrentName(p)
         if name and cp._powerups[name] then
             local lib = cp._powerups[name]
@@ -2962,9 +2981,13 @@ end
 function _XTechRestorePowerup(name, plrIdx, itemId)
     local p = Player.get(plrIdx)
     if not p then return end
+    local savedReserve = p.reservePowerup
     if cp._powerups[name] then
-        cp.setPowerup(name, p, false) -- Trigger onEnable so mechanics, tables, and effects are 100% active!
+        cp.setPowerup(name, p, true) -- silent = true so it NEVER overwrites reservePowerup!
         if itemId and itemId > 0 then p.customPowerupItem = itemId end
+    end
+    if savedReserve and savedReserve > 0 then
+        p.reservePowerup = savedReserve
     end
 end
 
@@ -4034,7 +4057,8 @@ static StdPicture* getOrLoadNpcIcon(int npcId)
 
 bool drawWorldCustomPlayer(int drawX, int drawY, int wpW, int wpH)
 {
-    if(numPlayers < 1) return false;
+    (void)drawX; (void)drawY; (void)wpW; (void)wpH;
+    return false; // Revert to standard vanilla map player sprite!
     int texId = s_customPowerupTexId[1];
     if(texId < 1 || texId > (int)s_images.size()) return false;
     StdPicture& pic = *s_images[texId - 1];
