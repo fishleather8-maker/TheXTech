@@ -604,7 +604,7 @@ static bool plrTouchesFloor(const Player_t& p)
     double feetY = numToD(p.Location.Y) + numToD(p.Location.Height);
     for(int i = 1; i <= numBlock; ++i)
     {
-        if(Block[i].Hidden || Block[i].Invis || BlockNoClipping[Block[i].Type]) continue;
+        if(Block[i].Hidden || Block[i].Invis || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
         if((BlockIsSizable[Block[i].Type] || BlockOnlyHitspot1[Block[i].Type]) && feetY > numToD(Block[i].Location.Y) + 8.0) continue;
         if(aabbOverlap(probe, Block[i].Location)) return true;
     }
@@ -633,7 +633,7 @@ static int plrTouchesWall(const Player_t& p, int dir)
     probe.Height = dToNum(std::max(4.0, numToD(p.Location.Height) - 8.0));
     for(int i = 1; i <= numBlock; ++i)
     {
-        if(Block[i].Hidden || Block[i].Invis || BlockNoClipping[Block[i].Type]) continue;
+        if(Block[i].Hidden || Block[i].Invis || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
         if(aabbOverlap(probe, Block[i].Location)) return 2;
     }
     return 0;
@@ -1015,7 +1015,7 @@ static bool npcTouchesBlockEdge(const Location_t& loc, int side)
 
     for(int i = 1; i <= numBlock; ++i)
     {
-        if(Block[i].Hidden || Block[i].Invis || BlockNoClipping[Block[i].Type]) continue;
+        if(Block[i].Hidden || Block[i].Invis || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
         int bt = Block[i].Type;
         if(BlockIsSizable[bt] || BlockOnlyHitspot1[bt])
         {
@@ -1439,6 +1439,7 @@ static int l_Block_spawn(lua_State* L)
     Block[idx].Location.Y = dToNum(y);
     Block[idx].Location.Width = dToNum(32.0);
     Block[idx].Location.Height = dToNum(32.0);
+    Block[idx].Layer = 0;
     Block[idx].Hidden = false;
     syncLayersTrees_Block(idx);
     lua_getfield(L, LUA_REGISTRYINDEX, "_XTechBlkData");
@@ -1887,7 +1888,7 @@ static int l_Block_get(lua_State* L)
     int out = 1;
     for(int i = 1; i <= numBlock; ++i)
     {
-        if(Block[i].Hidden || Block[i].Invis || BlockNoClipping[Block[i].Type]) continue;
+        if(Block[i].Hidden || Block[i].Invis || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
         if(filterId == 0 || (int)Block[i].Type == filterId)
         {
             pushBlock(L, i);
@@ -1910,7 +1911,7 @@ static int l_Block_getIntersecting(lua_State* L)
     int out = 1;
     for(int i = 1; i <= numBlock; ++i)
     {
-        if(Block[i].Hidden || Block[i].Invis || BlockNoClipping[Block[i].Type]) continue;
+        if(Block[i].Hidden || Block[i].Invis || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
         if(BlockIsSizable[Block[i].Type] || BlockOnlyHitspot1[Block[i].Type]) continue;
         if(aabbOverlap(box, Block[i].Location))
         {
