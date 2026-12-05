@@ -1055,6 +1055,9 @@ static int l_npc_mem(lua_State* L)
     switch(off)
     {
     case 0x64: return retVal(n.Generator ? 1 : 0);
+    case 0x26: if(isSet) n.TailCD = (uint8_t)inVal; return retVal(n.TailCD);
+    case 0x122: if(isSet) n.Killed = (vbint_t)inVal; return retVal(n.Killed);
+    case 0x156: if(isSet) n.Immune = (vbint_t)inVal; return retVal(n.Immune);
     case 0xE2: if(isSet) n.Type = NPCID((int)inVal); return retVal((int)n.Type);
     case 0xF0: if(isSet) n.Special = (vbint_t)inVal; return retVal(n.Special);
     case 0xF8: if(isSet) n.Special2 = (vbint_t)inVal; return retVal(n.Special2);
@@ -2519,6 +2522,17 @@ CHARACTER_LUIGI = 2
 CHARACTER_PEACH = 3
 CHARACTER_TOAD = 4
 CHARACTER_LINK = 5
+CHARACTER_MEGAMAN = 6
+CHARACTER_WARIO = 7
+CHARACTER_BOWSER = 8
+CHARACTER_KLONOA = 9
+CHARACTER_NINJABOMBERMAN = 10
+CHARACTER_ROSALINA = 11
+CHARACTER_SNAKE = 12
+CHARACTER_ZELDA = 13
+CHARACTER_ULTIMATERINKA = 14
+CHARACTER_UNCLEBROADSWORD = 15
+CHARACTER_SAMUS = 16
 
 PLAYER_SMALL = 1
 PLAYER_BIG = 2
@@ -2636,6 +2650,7 @@ RNG = {
 
 Level = Level or {}
 function Level.endState() return 0 end
+Level.winState = Level.endState
 
 Cheats = {
     register = function() end,
