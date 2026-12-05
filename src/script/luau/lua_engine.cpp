@@ -1495,9 +1495,7 @@ static int l_blk_index(lua_State* L)
 static int l_Defines_index(lua_State* L)
 {
     const char* k = luaL_checkstring(L, 2);
-    if(strcmp(k, "weak_lava") == 0) s_weakLava = (lua_toboolean(L, 3) != 0);
-    else if(strcmp(k, "stophit") == 0 || strcmp(k, "stopHit") == 0) StopHit = (int)lua_tointeger(L, 3);
-    else if(strcmp(k, "jumpheight") == 0) lua_pushinteger(L, Physics.PlayerJumpHeight);
+    if(strcmp(k, "jumpheight") == 0) lua_pushinteger(L, Physics.PlayerJumpHeight);
     else if(strcmp(k, "player_grav") == 0) lua_pushnumber(L, numToD(Physics.PlayerGravity));
     else if(strcmp(k, "player_runspeed") == 0) lua_pushnumber(L, (double)Physics.PlayerRunSpeed - 0.25);
     else if(strcmp(k, "player_walkspeed") == 0) lua_pushinteger(L, Physics.PlayerWalkSpeed);
@@ -1514,7 +1512,9 @@ static int l_Defines_index(lua_State* L)
 static int l_Defines_newindex(lua_State* L)
 {
     const char* k = luaL_checkstring(L, 2);
-    if(strcmp(k, "jumpheight") == 0) Physics.PlayerJumpHeight = (int)lua_tointeger(L, 3);
+    if(strcmp(k, "weak_lava") == 0) s_weakLava = (lua_toboolean(L, 3) != 0);
+    else if(strcmp(k, "stophit") == 0 || strcmp(k, "stopHit") == 0) StopHit = (int)lua_tointeger(L, 3);
+    else if(strcmp(k, "jumpheight") == 0) Physics.PlayerJumpHeight = (int)lua_tointeger(L, 3);
     else if(strcmp(k, "player_grav") == 0) Physics.PlayerGravity = dToNum(lua_tonumber(L, 3));
     else if(strcmp(k, "player_runspeed") == 0) Physics.PlayerRunSpeed = (int)lua_tointeger(L, 3);
     else if(strcmp(k, "player_walkspeed") == 0) Physics.PlayerWalkSpeed = (int)lua_tointeger(L, 3);
@@ -1912,7 +1912,7 @@ static int l_Block_getIntersecting(lua_State* L)
     for(int i = 1; i <= numBlock; ++i)
     {
         if(Block[i].Hidden || Block[i].Invis || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
-        if(BlockIsSizable[Block[i].Type] || BlockOnlyHitspot1[Block[i].Type]) continue;
+        if((BlockIsSizable[Block[i].Type] || BlockOnlyHitspot1[Block[i].Type]) && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type]) continue;
         if(aabbOverlap(box, Block[i].Location))
         {
             pushBlock(L, i);
@@ -3561,12 +3561,13 @@ function cp.setPowerup(name, p, silent)
     p = p or player
     if not p then return end
     local oldName = cp.getCurrentName(p)
+    local wasEnabled = (oldName ~= nil and _cpEnabledFor[p.idx] == oldName)
     _cpEnabledFor[p.idx] = nil
     if _XTechCharSprites and _XTechCharSprites[p.character] then
         for _, entry in pairs(_XTechCharSprites[p.character]) do rawset(entry, "_customAssigned", false) end
     end
-    if oldName and cp._powerups[oldName] and type(cp._powerups[oldName].onDisable) == "function" then
-        cp._powerups[oldName].onDisable(p)
+    if wasEnabled and cp._powerups[oldName] and type(cp._powerups[oldName].onDisable) == "function" then
+        pcall(cp._powerups[oldName].onDisable, p)
     end
     if not name or name == "" then
         p.customPowerup = ""
@@ -3831,8 +3832,11 @@ end
 function _XTechPowerupsStart()
     for _, p in ipairs(Player.get()) do
         local name = cp.getCurrentName(p)
-        if name and cp._powerups[name] and type(cp._powerups[name].onEnable) == "function" then
-            cp._powerups[name].onEnable(p)
+        if name and cp._powerups[name] and _cpEnabledFor[p.idx] ~= name then
+            _cpEnabledFor[p.idx] = name
+            if type(cp._powerups[name].onEnable) == "function" then
+                cp._powerups[name].onEnable(p)
+            end
         end
     end
 end
