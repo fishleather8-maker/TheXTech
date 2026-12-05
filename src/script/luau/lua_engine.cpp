@@ -490,6 +490,7 @@ static inline int resolveNpcIdx(const NpcHandle* u)
     return u->idx;
 }
 struct BlkHandle { int idx; };
+struct PlrKeysHandle { int idx; };
 
 static void pushPlayer(lua_State* L, int idx)
 {
@@ -677,6 +678,49 @@ static void pushKeyState(lua_State* L, bool cur, bool prev)
     else lua_pushboolean(L, 1);           // KEYS_DOWN
 }
 
+
+static int l_plrkeys_index(lua_State* L)
+{
+    PlrKeysHandle* u = (PlrKeysHandle*)luaL_checkudata(L, 1, "XTechPlayerKeys");
+    const char* k = luaL_checkstring(L, 2);
+    if(u->idx < 1 || u->idx > numPlayers) { lua_pushboolean(L, 0); return 1; }
+    const auto& p = Player[u->idx];
+    int slot = (u->idx < MAX_PLR_SLOTS) ? u->idx : 0;
+    const auto& prev = s_prevKeys[slot];
+    if(strcmp(k, "left") == 0) pushKeyState(L, p.Controls.Left, prev.left);
+    else if(strcmp(k, "right") == 0) pushKeyState(L, p.Controls.Right, prev.right);
+    else if(strcmp(k, "up") == 0) pushKeyState(L, p.Controls.Up, prev.up);
+    else if(strcmp(k, "down") == 0) pushKeyState(L, p.Controls.Down, prev.down);
+    else if(strcmp(k, "jump") == 0) pushKeyState(L, p.Controls.Jump, prev.jump);
+    else if(strcmp(k, "altJump") == 0) pushKeyState(L, p.Controls.AltJump, prev.altJump);
+    else if(strcmp(k, "run") == 0) pushKeyState(L, p.Controls.Run, prev.run);
+    else if(strcmp(k, "altRun") == 0) pushKeyState(L, p.Controls.AltRun, prev.altRun);
+    else if(strcmp(k, "drop") == 0) pushKeyState(L, p.Controls.Drop, prev.drop);
+    else if(strcmp(k, "start") == 0) pushKeyState(L, p.Controls.Start, prev.start);
+    else lua_pushboolean(L, 0);
+    return 1;
+}
+
+static int l_plrkeys_newindex(lua_State* L)
+{
+    PlrKeysHandle* u = (PlrKeysHandle*)luaL_checkudata(L, 1, "XTechPlayerKeys");
+    const char* k = luaL_checkstring(L, 2);
+    if(u->idx < 1 || u->idx > numPlayers) return 0;
+    bool val = lua_toboolean(L, 3) != 0;
+    auto& c = Player[u->idx].Controls;
+    if(strcmp(k, "left") == 0) c.Left = val;
+    else if(strcmp(k, "right") == 0) c.Right = val;
+    else if(strcmp(k, "up") == 0) c.Up = val;
+    else if(strcmp(k, "down") == 0) c.Down = val;
+    else if(strcmp(k, "jump") == 0) c.Jump = val;
+    else if(strcmp(k, "altJump") == 0) c.AltJump = val;
+    else if(strcmp(k, "run") == 0) c.Run = val;
+    else if(strcmp(k, "altRun") == 0) c.AltRun = val;
+    else if(strcmp(k, "drop") == 0) c.Drop = val;
+    else if(strcmp(k, "start") == 0) c.Start = val;
+    return 0;
+}
+
 static int l_plr_index(lua_State* L)
 {
     PlrHandle* u = (PlrHandle*)luaL_checkudata(L, 1, "XTechPlayer");
@@ -774,20 +818,13 @@ static int l_plr_index(lua_State* L)
         else
             refGet(L, s_plrDataRef[slot]);
     }
+    else if(strcmp(k, "isMega") == 0) lua_pushboolean(L, 0);
     else if(strcmp(k, "keys") == 0)
     {
-        lua_newtable(L);
-        const auto& prev = s_prevKeys[slot];
-        pushKeyState(L, p.Controls.Left, prev.left); lua_setfield(L, -2, "left");
-        pushKeyState(L, p.Controls.Right, prev.right); lua_setfield(L, -2, "right");
-        pushKeyState(L, p.Controls.Up, prev.up); lua_setfield(L, -2, "up");
-        pushKeyState(L, p.Controls.Down, prev.down); lua_setfield(L, -2, "down");
-        pushKeyState(L, p.Controls.Jump, prev.jump); lua_setfield(L, -2, "jump");
-        pushKeyState(L, p.Controls.AltJump, prev.altJump); lua_setfield(L, -2, "altJump");
-        pushKeyState(L, p.Controls.Run, prev.run); lua_setfield(L, -2, "run");
-        pushKeyState(L, p.Controls.AltRun, prev.altRun); lua_setfield(L, -2, "altRun");
-        pushKeyState(L, p.Controls.Drop, prev.drop); lua_setfield(L, -2, "drop");
-        pushKeyState(L, p.Controls.Start, prev.start); lua_setfield(L, -2, "start");
+        PlrKeysHandle* uk = (PlrKeysHandle*)lua_newuserdata(L, sizeof(PlrKeysHandle));
+        uk->idx = u->idx;
+        luaL_getmetatable(L, "XTechPlayerKeys");
+        lua_setmetatable(L, -2);
     }
     else
         lua_pushnil(L);
@@ -1219,7 +1256,16 @@ static int l_blk_hit(lua_State* L)
     int idx = u->idx;
     if(idx < 1 || idx > numBlock) return 0;
     bool fromTop = (lua_gettop(L) >= 2) ? (lua_toboolean(L, 2) != 0) : false;
-    int plrIdx = (lua_gettop(L) >= 3) ? (int)lua_tointeger(L, 3) : 1;
+    int plrIdx = 1;
+    if(lua_gettop(L) >= 3)
+    {
+        if(lua_isnumber(L, 3)) plrIdx = (int)lua_tointeger(L, 3);
+        else if(lua_isuserdata(L, 3))
+        {
+            PlrHandle* pu = (PlrHandle*)lua_touserdata(L, 3);
+            if(pu && pu->idx >= 1 && pu->idx <= numPlayers) plrIdx = pu->idx;
+        }
+    }
     (void)fromTop; (void)plrIdx;
     BlockHit(idx);
     return 0;
@@ -1637,6 +1683,25 @@ static int l_NPC_setHarmTypes(lua_State* L)
     return 0;
 }
 
+static int l_Block_call(lua_State* L)
+{
+    int idx = (lua_gettop(L) >= 2 && lua_isnumber(L, 2)) ? (int)lua_tointeger(L, 2) : 0;
+    if(idx >= 1 && idx <= numBlock)
+        pushBlock(L, idx);
+    else
+    {
+        lua_newtable(L);
+        lua_pushinteger(L, 0); lua_setfield(L, -2, "idx");
+        lua_pushinteger(L, 0); lua_setfield(L, -2, "id");
+        lua_pushboolean(L, 0); lua_setfield(L, -2, "isValid");
+        lua_pushnumber(L, 0); lua_setfield(L, -2, "x");
+        lua_pushnumber(L, 0); lua_setfield(L, -2, "y");
+        lua_pushnumber(L, 0); lua_setfield(L, -2, "width");
+        lua_pushnumber(L, 0); lua_setfield(L, -2, "height");
+    }
+    return 1;
+}
+
 static int l_Block_get(lua_State* L)
 {
     int filterId = (lua_gettop(L) >= 1 && lua_isnumber(L, 1)) ? (int)lua_tointeger(L, 1) : 0;
@@ -1704,7 +1769,8 @@ static int extractImgId(lua_State* L, int idx)
 
 static int l_Graphics_loadImage(lua_State* L)
 {
-    const char* name = luaL_checkstring(L, 1);
+    if(lua_isnil(L, 1) || !lua_isstring(L, 1)) { lua_pushinteger(L, 0); return 1; }
+    const char* name = lua_tostring(L, 1);
     auto it = s_imageCache.find(name);
     if(it != s_imageCache.end())
     {
@@ -1862,10 +1928,10 @@ static int l_Graphics_drawBox(lua_State* L)
         if(texId >= 1 && texId <= (int)s_images.size() && s_images[texId - 1]->inited)
         {
             StdPicture& pic = *s_images[texId - 1];
-            if(w == 0) w = pic.w;
-            if(h == 0) h = pic.h;
             if(sw <= 0) sw = pic.w;
             if(sh <= 0) sh = pic.h;
+            if(w == 0) w = sw;
+            if(h == 0) h = sh;
             unsigned int flip = X_FLIP_NONE;
             if(w < 0) { w = -w; flip = 1; }
             if(centered) { x -= w * 0.5; y -= h * 0.5; }
@@ -1960,16 +2026,26 @@ static int l_SFX_play(lua_State* L)
 {
     int id = 0;
     int customSfxId = 0;
-    int loops = (lua_gettop(L) >= 2 && lua_isnumber(L, 2)) ? (int)lua_tointeger(L, 2) : 0;
-    int vol = (lua_gettop(L) >= 3 && lua_isnumber(L, 3)) ? (int)lua_tointeger(L, 3) : 128;
+    int loops = 0;
+    int vol = 128;
 
-    if(lua_isnumber(L, 1))
+    if(lua_isnumber(L, 1) || lua_isstring(L, 1))
     {
-        id = (int)lua_tointeger(L, 1);
-    }
-    else if(lua_isstring(L, 1))
-    {
-        customSfxId = loadCustomSfx(lua_tostring(L, 1));
+        if(lua_isnumber(L, 1))
+            id = (int)lua_tointeger(L, 1);
+        else
+            customSfxId = loadCustomSfx(lua_tostring(L, 1));
+
+        if(lua_gettop(L) >= 2 && lua_isnumber(L, 2))
+        {
+            double v = lua_tonumber(L, 2);
+            vol = (v <= 1.0 && v >= 0.0) ? (int)(v * 128.0) : std::max(0, std::min(128, (int)v));
+        }
+        if(lua_gettop(L) >= 3 && lua_isnumber(L, 3))
+        {
+            int l = (int)lua_tointeger(L, 3);
+            loops = (l <= 0) ? -1 : (l - 1);
+        }
     }
     else if(lua_istable(L, 1))
     {
@@ -2088,7 +2164,8 @@ static int l_Misc_log(lua_State* L)
 
 static int l_Misc_resolveFile(lua_State* L)
 {
-    const char* s = luaL_checkstring(L, 1);
+    if(lua_isnil(L, 1) || !lua_isstring(L, 1)) { lua_pushnil(L); return 1; }
+    const char* s = lua_tostring(L, 1);
     std::string p = resolveFileAny(s, true);
     if(p.empty()) lua_pushnil(L);
     else lua_pushstring(L, p.c_str());
@@ -2252,6 +2329,11 @@ static void runLuaSnippet(lua_State* L, const char* name, const char* code)
 static void registerAPI(lua_State* L)
 {
     // Metatables
+    luaL_newmetatable(L, "XTechPlayerKeys");
+    regFn(L, "__index", l_plrkeys_index);
+    regFn(L, "__newindex", l_plrkeys_newindex);
+    lua_pop(L, 1);
+
     luaL_newmetatable(L, "XTechPlayer");
     regFn(L, "__index", l_plr_index);
     regFn(L, "__eq", l_plr_eq);
@@ -2303,6 +2385,9 @@ static void registerAPI(lua_State* L)
     lua_newtable(L);
     regFn(L, "get", l_Block_get);
     regFn(L, "getIntersecting", l_Block_getIntersecting);
+    lua_newtable(L);
+    regFn(L, "__call", l_Block_call);
+    lua_setmetatable(L, -2);
     lua_setglobal(L, "Block");
 
     // Text
@@ -2427,6 +2512,23 @@ HARM_TYPE_VANISH = 9
 HARM_TYPE_TAIL = 10
 HARM_TYPE_SWORD = 11
 
+function table.iclone(t)
+    local out = {}
+    if type(t) == "table" then
+        for i, v in ipairs(t) do out[i] = v end
+    end
+    return out
+end
+function table.unmap(t)
+    local out = {}
+    if type(t) == "table" then
+        for k, v in pairs(t) do
+            if v then table.insert(out, k) end
+        end
+    end
+    return out
+end
+
 function table.map(t)
     local out = {}
     if type(t) == "table" then
@@ -2522,11 +2624,34 @@ Graphics.sprites = {
         end
     })
 }
+local _charNames = {"mario", "luigi", "peach", "toad", "link"}
+local _charSpritesByIdx = {}
+local _plrImgMT = {
+    __newindex = function(t, k, v)
+        rawset(t, k, v)
+        if k == "img" then rawset(t, "_customAssigned", true) end
+    end
+}
+for cid, cname in ipairs(_charNames) do
+    _charSpritesByIdx[cid] = {}
+    for st = 1, 7 do
+        _charSpritesByIdx[cid][st] = setmetatable({ img = { id = 0, width = 1000, height = 1000, w = 1000, h = 1000 }, _customAssigned = false }, _plrImgMT)
+    end
+    Graphics.sprites[cname] = _charSpritesByIdx[cid]
+end
+_XTechCharSprites = _charSpritesByIdx
+
 setmetatable(Graphics.sprites, {
-    __index = function()
-        return setmetatable({}, {
-            __index = function() return { img = 0, width = 32, height = 32 } end
+    __index = function(t, k)
+        local sub = setmetatable({}, {
+            __index = function(st, sk)
+                local entry = { img = { id = 0, width = 32, height = 32, w = 32, h = 32 }, width = 32, height = 32 }
+                rawset(st, sk, entry)
+                return entry
+            end
         })
+        rawset(t, k, sub)
+        return sub
     end
 })
 
@@ -2560,15 +2685,27 @@ Particles = {
     end
 }
 
+local _blkCfgStore = {}
 Block.config = setmetatable({}, {
     __index = function(_, id)
-        local smash = (id == 4 or id == 60 or id == 90 or id == 186 or id == 188 or id == 226 or id == 293 or id == 457 or id == 526 or id == 668 or id == 669 or id == 721) and 3 or 0
-        local bump = (id == 5 or id == 8 or id == 88 or id == 193)
-        local fslope = (id >= 299 and id <= 335) and 1 or 0
-        local cslope = (id >= 336 and id <= 370) and 1 or 0
-        return { bumpable = bump, smashable = smash, floorslope = fslope, ceilingslope = cslope }
+        if not _blkCfgStore[id] then
+            local smash = (id == 4 or id == 60 or id == 90 or id == 186 or id == 188 or id == 226 or id == 293 or id == 457 or id == 526 or id == 668 or id == 669 or id == 721) and 3 or 0
+            local bump = (id == 5 or id == 8 or id == 88 or id == 193)
+            local fslope = (id >= 299 and id <= 335) and 1 or 0
+            local cslope = (id >= 336 and id <= 370) and 1 or 0
+            _blkCfgStore[id] = { bumpable = bump, smashable = smash, floorslope = fslope, ceilingslope = cslope, playerfilter = 0 }
+        end
+        return _blkCfgStore[id]
     end
 })
+function Block.iterateIntersecting(x1, y1, x2, y2)
+    local list = Block.getIntersecting(x1, y1, x2, y2)
+    local i = 0
+    return function()
+        i = i + 1
+        if i <= #list then return i, list[i] end
+    end
+end
 
 local _npcCfgFn = NPC.config
 local _npcCfgStore = {}
@@ -2613,6 +2750,13 @@ function NPC.iterate(ids)
     end
 end
 NPC.HITTABLE = {}
+for id = 1, 1000 do
+    local c = NPC.config[id]
+    if id ~= 10 and id ~= 33 and id ~= 88 and id ~= 138 and id ~= 152 and id ~= 251 and id ~= 252 and id ~= 253 and id ~= 258 and id ~= 274 and id ~= 310
+       and not (c and (c.isbonus or c.powerup or c.iscoin)) then
+        table.insert(NPC.HITTABLE, id)
+    end
+end
 NPC.HITTABLE_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 end })
 
 local _SpriteMT = {}
@@ -2718,6 +2862,10 @@ local _listMT = {
 }
 Block.SOLID = setmetatable({}, _listMT)
 Block.PLAYER = setmetatable({}, _listMT)
+Block.NONSOLID = setmetatable({}, _listMT)
+Block.HURT = setmetatable({}, _listMT)
+Block.MEGA_SMASH = setmetatable({4, 60, 90, 186, 188, 226, 293, 457, 526, 668, 669, 721}, _listMT)
+Block.SEMISOLID = setmetatable({}, _listMT)
 Block.SOLID_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 end })
 Block.SLOPE_MAP = table.map{299,300,301,302,303,304,305,306,307,308,309,310,311,312,313,314,315,316,317,318,319,320,321,322,323,324,325,326,327,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358,359,360,361,362,363,364,365,366,367,368,369,370}
 Block.MEGA_SMASH_MAP = table.map{4, 60, 90, 186, 188, 226, 293, 457, 526, 668, 669, 721}
@@ -2728,7 +2876,7 @@ end
 
 
 
-_XTechGlobalEvents = { onStart={}, onTick={}, onTickEnd={}, onDraw={}, onPlayerHurt={}, onPlayerHarm={}, onExit={}, onNPCKill={}, onPostNPCKill={}, onPostNPCCollect={} }
+_XTechGlobalEvents = { onStart={}, onTick={}, onTickEnd={}, onDraw={}, onPlayerHurt={}, onPlayerHarm={}, onExit={}, onNPCHarm={}, onNPCKill={}, onPostNPCKill={}, onPostNPCCollect={} }
 function registerEvent(tbl, evt, fnName)
     if type(tbl) ~= "table" or not evt then return end
     local f = tbl[fnName or evt]
@@ -2906,8 +3054,18 @@ function colliders.getColliding(args)
     else
         list = NPC.getIntersecting(x1, y1, x2, y2)
     end
+    local isNpcIdList = (args.btype ~= colliders.BLOCK and type(args.b) == "table" and not args.b.x)
     for _, obj in ipairs(list) do
-        if obj ~= args.a and (not args.filter or args.filter(obj)) then
+        local ok = (obj ~= args.a)
+        if ok and isNpcIdList and not args.filter then
+            local cfg = NPC.config[obj.id]
+            if obj.friendly or obj.isHidden or (cfg and (cfg.isbonus or cfg.powerup or cfg.iscoin))
+               or obj.id == 10 or obj.id == 33 or obj.id == 88 or obj.id == 138 or obj.id == 152
+               or obj.id == 251 or obj.id == 252 or obj.id == 253 or obj.id == 258 or obj.id == 274 or obj.id == 310 then
+                ok = false
+            end
+        end
+        if ok and (not args.filter or args.filter(obj)) then
             table.insert(out, obj)
         end
     end
@@ -2936,6 +3094,13 @@ function cp.getCurrentPowerup(p)
     local n = cp.getCurrentName(p)
     return n and cp._powerups[n] or nil
 end
+function cp.getCurrentID(p)
+    p = p or player
+    if not p then return nil end
+    local lib = cp.getCurrentPowerup(p)
+    if lib then return lib.id or (p.customPowerupItem > 0 and p.customPowerupItem) or lib.name end
+    return nil
+end
 function cp.canDrawStuff(p)
     p = p or player
     return p and p.forcedState == 0 and p.deathTimer == 0
@@ -2950,6 +3115,9 @@ function cp.setPowerup(name, p, silent)
     if not p then return end
     local oldName = cp.getCurrentName(p)
     _cpEnabledFor[p.idx] = nil
+    if _XTechCharSprites and _XTechCharSprites[p.character] then
+        for _, entry in pairs(_XTechCharSprites[p.character]) do rawset(entry, "_customAssigned", false) end
+    end
     if oldName and cp._powerups[oldName] and type(cp._powerups[oldName].onDisable) == "function" then
         cp._powerups[oldName].onDisable(p)
     end
@@ -3038,6 +3206,7 @@ function cp.addPowerup(name, libPath, items)
         lib.onInitAPI()
     end
 
+    lib.id = (lib.items and lib.items[1]) or name
     cp._powerups[name] = lib
 
     for _, itemID in ipairs(lib.items) do
@@ -3111,7 +3280,10 @@ function _XTechPowerupsTick()
                     lib.onEnable(p, true)
                 end
             end
-            if type(lib.spritesheets) == "table" then
+            local dynEntry = _XTechCharSprites and _XTechCharSprites[p.character] and _XTechCharSprites[p.character][lib.basePowerup or 3]
+            if dynEntry and rawget(dynEntry, "_customAssigned") and type(dynEntry.img) == "table" and (dynEntry.img.id or 0) > 0 then
+                p.customPowerupTex = dynEntry.img
+            elseif type(lib.spritesheets) == "table" then
                 p.customPowerupTex = lib.spritesheets[p.character] or lib.spritesheets[1] or 0
             end
             if type(lib.iniFiles) == "table" then
@@ -3224,7 +3396,11 @@ local mods = {
     ["vector"] = vector,
     ["ext/easing"] = easing,
     ["easing"] = easing,
-    ["playerManager"] = { getCostume = function() return nil end },
+    ["playerManager"] = {
+        getCostume = function() return nil end,
+        getName = function(c) return ({"mario", "luigi", "peach", "toad", "link"})[c] or "mario" end,
+        getBaseID = function(c) return c or 1 end
+    },
     ["npcs/AI/goalTape"] = { playerInfo = {} }
 }
 _XTechBuiltinMods = mods
@@ -3824,6 +4000,47 @@ bool onTouchNPC(int npcIdx, int plrIdx)
 bool onHarmNPC(int npcIdx, int reason, int culprit)
 {
     if(!s_L || npcIdx < 1 || npcIdx > numNPCs) return false;
+
+    lua_getglobal(s_L, "_XTechGlobalEvents");
+    if(lua_istable(s_L, -1))
+    {
+        lua_getfield(s_L, -1, "onNPCHarm");
+        if(lua_istable(s_L, -1))
+        {
+            int len = (int)lua_objlen(s_L, -1);
+            bool cancelled = false;
+            for(int i = 1; i <= len; ++i)
+            {
+                lua_rawgeti(s_L, -1, i);
+                if(lua_isfunction(s_L, -1))
+                {
+                    lua_newtable(s_L);
+                    lua_pushboolean(s_L, 0); lua_setfield(s_L, -2, "cancelled");
+                    lua_pushvalue(s_L, -1); // keep token copy
+                    lua_insert(s_L, -3);    // stack: tok_copy, fn, tok
+                    pushNPC(s_L, npcIdx);
+                    lua_pushinteger(s_L, reason);
+                    lua_pushinteger(s_L, culprit);
+                    if(lua_pcall(s_L, 4, 0, 0) != 0)
+                    {
+                        reportError(s_L, "onNPCHarm");
+                        lua_pop(s_L, 1);
+                    }
+                    else
+                    {
+                        lua_getfield(s_L, -1, "cancelled");
+                        if(lua_toboolean(s_L, -1)) cancelled = true;
+                        lua_pop(s_L, 2);
+                    }
+                }
+                else
+                    lua_pop(s_L, 1);
+            }
+            if(cancelled) { lua_pop(s_L, 2); return true; }
+        }
+        lua_pop(s_L, 1);
+    }
+    lua_pop(s_L, 1);
     int id = (int)NPC[npcIdx].Type;
     auto it = s_npcCallbacks.find(id);
     if(it != s_npcCallbacks.end() && it->second.onHarm != XTECH_NOREF)
