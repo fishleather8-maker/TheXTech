@@ -727,6 +727,15 @@ static int l_plr_index(lua_State* L)
     const char* k = luaL_checkstring(L, 2);
     if(strcmp(k, "harm") == 0) { lua_pushcfunction(L, l_plr_harm, "harm"); return 1; }
     if(strcmp(k, "kill") == 0) { lua_pushcfunction(L, l_plr_kill, "kill"); return 1; }
+    if(strcmp(k, "getFrame") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
+        PlrHandle* u = (PlrHandle*)luaL_checkudata(LL, 1, "XTechPlayer");
+        lua_pushinteger(LL, (u->idx >= 1 && u->idx <= numPlayers) ? (int)Player[u->idx].Frame : 1);
+        return 1;
+    }, "getFrame"); return 1; }
+    if(strcmp(k, "getCostume") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
+        lua_pushnil(LL);
+        return 1;
+    }, "getCostume"); return 1; }
     if(strcmp(k, "setFrame") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
         PlrHandle* u = (PlrHandle*)luaL_checkudata(LL, 1, "XTechPlayer");
         if(u->idx >= 1 && u->idx <= numPlayers) { int fr = (int)lua_tointeger(LL, 2); Player[u->idx].Frame = (vbint_t)fr; if((fr >= 50 || fr <= -50) && u->idx < MAX_PLR_SLOTS) s_hideNextDraw[u->idx] = 2; }
@@ -800,6 +809,24 @@ static int l_plr_index(lua_State* L)
     else if(strcmp(k, "section") == 0) lua_pushinteger(L, (int)p.Section);
     else if(strcmp(k, "standingOnNPC") == 0) lua_pushinteger(L, (int)p.StandingOnNPC);
     else if(strcmp(k, "standingNPC") == 0) { if(p.StandingOnNPC > 0) pushNPC(L, p.StandingOnNPC); else lua_pushnil(L); }
+    else if(strcmp(k, "sectionObj") == 0)
+    {
+        int sec = (int)p.Section;
+        if(sec < 0 || sec > maxSections) sec = 0;
+        double bLeft = numToD(level[sec].X);
+        double bTop = numToD(level[sec].Y);
+        double bRight = numToD(level[sec].Width);
+        double bBottom = numToD(level[sec].Height);
+        if(bBottom <= bTop) bBottom = bTop + 600.0;
+        if(bRight <= bLeft) bRight = bLeft + 800.0;
+        lua_newtable(L);
+        lua_newtable(L);
+        lua_pushnumber(L, bLeft); lua_setfield(L, -2, "left");
+        lua_pushnumber(L, bTop); lua_setfield(L, -2, "top");
+        lua_pushnumber(L, bRight); lua_setfield(L, -2, "right");
+        lua_pushnumber(L, bBottom); lua_setfield(L, -2, "bottom");
+        lua_setfield(L, -2, "boundary");
+    }
     else if(strcmp(k, "isSpinJumping") == 0) lua_pushboolean(L, p.SpinJump);
     else if(strcmp(k, "slope") == 0) lua_pushinteger(L, (int)p.Slope);
     else if(strcmp(k, "customPowerup") == 0) lua_pushstring(L, s_customPowerup[slot].c_str());
@@ -1120,6 +1147,7 @@ static int l_npc_index(lua_State* L)
     else if(strcmp(k, "spawnY") == 0) lua_pushnumber(L, numToD(n.DefaultLocationY));
     else if(strcmp(k, "spawnId") == 0) lua_pushinteger(L, (int)n.DefaultType);
     else if(strcmp(k, "dontMove") == 0) lua_pushboolean(L, s_npcCallbacks[(int)n.Type].dontMove);
+    else if(strcmp(k, "noblockcollision") == 0) lua_pushboolean(L, NPCTraits[(int)n.Type].NoClipping);
     else if(strcmp(k, "forcedState") == 0) lua_pushinteger(L, (int)n.Effect);
     else if(strcmp(k, "layerName") == 0) lua_pushstring(L, "");
     else if(strcmp(k, "data") == 0)
@@ -1216,6 +1244,7 @@ static int l_npc_newindex(lua_State* L)
     else if(strcmp(k, "ai5") == 0) n.Special5 = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "variant") == 0) n.Variant = (uint8_t)lua_tointeger(L, 3);
     else if(strcmp(k, "cantHurt") == 0) n.CantHurt = (vbint_t)lua_tointeger(L, 3);
+    else if(strcmp(k, "noblockcollision") == 0) NPCTraits[(int)n.Type].NoClipping = (lua_toboolean(L, 3) != 0);
     else if(strcmp(k, "forcedState") == 0) n.Effect = static_cast<decltype(n.Effect)>((int)lua_tointeger(L, 3));
     else
     {
@@ -1969,10 +1998,17 @@ static int loadCustomSfx(const std::string& rawName)
     auto it = s_customSfxCache.find(rawName);
     if(it != s_customSfxCache.end()) return it->second;
 
-    std::string p = resolveFileAny(rawName, true);
-    if(p.empty()) p = resolveFileAny("powerups/" + rawName, true);
-    if(p.empty()) p = resolveFileAny("sound/" + rawName, true);
-    if(p.empty()) p = resolveFileAny("sounds/" + rawName, true);
+    std::string p;
+    static const char* exts[] = {"", ".ogg", ".wav", ".mp3"};
+    for(const char* ext : exts)
+    {
+        std::string n = rawName + ext;
+        p = resolveFileAny(n, true);
+        if(p.empty()) p = resolveFileAny("powerups/" + n, true);
+        if(p.empty()) p = resolveFileAny("sound/" + n, true);
+        if(p.empty()) p = resolveFileAny("sounds/" + n, true);
+        if(!p.empty()) break;
+    }
     if(p.empty())
     {
         s_customSfxCache[rawName] = 0;
@@ -2013,7 +2049,8 @@ static int l_SFX_stop_chan(lua_State* L)
 
 static int l_SFX_open(lua_State* L)
 {
-    const char* fn = luaL_checkstring(L, 1);
+    if(lua_isnil(L, 1) || !lua_isstring(L, 1)) { lua_newtable(L); lua_pushinteger(L, 0); lua_setfield(L, -2, "_customSfxId"); lua_pushinteger(L, 0); lua_setfield(L, -2, "id"); return 1; }
+    const char* fn = lua_tostring(L, 1);
     int cid = loadCustomSfx(fn);
     lua_newtable(L);
     lua_pushinteger(L, cid); lua_setfield(L, -2, "_customSfxId");
@@ -2170,6 +2207,26 @@ static int l_Misc_resolveFile(lua_State* L)
     if(p.empty()) lua_pushnil(L);
     else lua_pushstring(L, p.c_str());
     return 1;
+}
+
+
+static int l_camera_index(lua_State* L)
+{
+    const char* k = luaL_checkstring(L, 2);
+    if(strcmp(k, "x") == 0) lua_pushnumber(L, -numToD(vScreen[1].X));
+    else if(strcmp(k, "y") == 0) lua_pushnumber(L, -numToD(vScreen[1].Y));
+    else if(strcmp(k, "width") == 0) lua_pushnumber(L, numToD(vScreen[1].Width));
+    else if(strcmp(k, "height") == 0) lua_pushnumber(L, numToD(vScreen[1].Height));
+    else if(strcmp(k, "renderX") == 0 || strcmp(k, "renderY") == 0) lua_pushnumber(L, 0);
+    else lua_pushnil(L);
+    return 1;
+}
+static int l_camera_newindex(lua_State* L)
+{
+    const char* k = luaL_checkstring(L, 2);
+    if(strcmp(k, "x") == 0) vScreen[1].X = dToNum(-lua_tonumber(L, 3));
+    else if(strcmp(k, "y") == 0) vScreen[1].Y = dToNum(-lua_tonumber(L, 3));
+    return 0;
 }
 
 static int l_Camera_get(lua_State* L)
@@ -2420,6 +2477,7 @@ static void registerAPI(lua_State* L)
     lua_setglobal(L, "Misc");
 
     lua_newtable(L); regFn(L, "get", l_Camera_get); lua_setglobal(L, "Camera");
+    lua_newtable(L); lua_newtable(L); regFn(L, "__index", l_camera_index); regFn(L, "__newindex", l_camera_newindex); lua_setmetatable(L, -2); lua_setglobal(L, "camera");
 
     lua_newtable(L);
     regFn(L, "tick", l_lunatime_tick);
@@ -2540,6 +2598,18 @@ function table.unmap(t)
     return out
 end
 
+function table.ifind(t, val)
+    if type(t) ~= "table" then return nil end
+    for i, v in ipairs(t) do
+        if v == val then return i end
+    end
+    return nil
+end
+function Warp(idx)
+    return { entranceX=0, entranceY=0, entranceWidth=32, entranceHeight=32, exitX=0, exitY=0, exitWidth=32, exitHeight=32, mem=function() return 1 end }
+end
+isOverworld = false
+
 function table.map(t)
     local out = {}
     if type(t) == "table" then
@@ -2620,6 +2690,17 @@ function Graphics.loadImageResolved(name)
     local w, h = Graphics.getImageSize(id)
     return { id = id, width = w, height = h, w = w, h = h }
 end
+Graphics.HUD_ITEMBOX = 1
+function Graphics.getHUDType(c) return 1 end
+function Graphics.CaptureBuffer(w, h)
+    return {
+        width = w or 100,
+        height = h or 100,
+        _isCaptureBuffer = true,
+        _draws = {},
+        clear = function(self) self._draws = {} end
+    }
+end
 local _npcSpriteCache = {}
 Graphics.sprites = {
     npc = setmetatable({}, {
@@ -2668,10 +2749,15 @@ setmetatable(Graphics.sprites, {
 
 Misc.resolveSoundFile = function(path)
     if not path then return nil end
-    return Misc.resolveFile(path)
-        or Misc.resolveFile("powerups/" .. path)
-        or Misc.resolveFile("sound/" .. path)
-        or Misc.resolveFile("sounds/" .. path)
+    for _, ext in ipairs({"", ".ogg", ".wav", ".mp3"}) do
+        local n = path .. ext
+        local r = Misc.resolveFile(n)
+            or Misc.resolveFile("powerups/" .. n)
+            or Misc.resolveFile("sound/" .. n)
+            or Misc.resolveFile("sounds/" .. n)
+        if r then return r end
+    end
+    return nil
 end
 Misc.cheatBuffer = function() return "" end
 Misc.isPaused = function() return false end
@@ -2777,29 +2863,78 @@ NPC.HITTABLE_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 a
 local _SpriteMT = {}
 _SpriteMT.__index = _SpriteMT
 function _SpriteMT:draw(args)
-    if not self.texture or self.texture == 0 or (type(self.texture) == 'table' and self.texture.id == 0) then return end
+    if args and args.target and args.target._isCaptureBuffer then
+        table.insert(args.target._draws, {
+            sprite = self,
+            frame = args.frame or 1,
+            color = args.color
+        })
+        return
+    end
+    if not self.texture or self.texture == 0 or (type(self.texture) == 'table' and (self.texture.id or 0) == 0) then return end
     local sx_scale = (self.scale and self.scale.x) or 1
     local sy_scale = (self.scale and self.scale.y) or 1
-    if sx_scale <= 0.05 or sy_scale <= 0.05 then return end
-    local px = (self.pivot and self.pivot.x) or 0
-    local py = (self.pivot and self.pivot.y) or 0
-    local dx = self.x + (0.5 - px) * self.width
-    local dy = self.y + (0.5 - py) * self.height
+    if math.abs(sx_scale) <= 0.02 or math.abs(sy_scale) <= 0.02 then return end
+
+    local baseX = (self.position and self.position.x) or self.x or 0
+    local baseY = (self.position and self.position.y) or self.y or 0
+    local absW = math.abs(self.width or 0)
+    local absH = math.abs(self.height or 0)
+    if absW <= 0.5 or absH <= 0.5 then return end
+
+    local pv = self.align or self.pivot
+    local px = (pv and pv.x) or 0
+    local py = (pv and pv.y) or 0
+    local dx = baseX + (0.5 - px) * absW
+    local dy = baseY + (0.5 - py) * absH
+
+    local srcW = (type(self.texture) == 'table' and self.texture.width) or absW
+    local texH = (type(self.texture) == 'table' and self.texture.height) or absH
+    local frCount = math.max(1, self.frames or 1)
+    local srcH = (frCount > 1 and texH > 0) and math.floor(texH / frCount) or absH
+    local frIdx = math.max(0, (args and args.frame or 1) - 1)
+    local srcY = frIdx * srcH
+    local drawW = (self.width < 0 and -absW or absW) * sx_scale
+    local drawH = absH * sy_scale
+
     Graphics.drawBox{
         texture = self.texture,
         x = dx,
         y = dy,
-        width = self.width * sx_scale,
-        height = self.height * sy_scale,
+        width = drawW,
+        height = drawH,
         sourceX = 0,
-        sourceY = 0,
-        sourceWidth = self.width,
-        sourceHeight = self.height,
+        sourceY = srcY,
+        sourceWidth = srcW,
+        sourceHeight = srcH,
         rotation = self.rotation or 0,
         centered = true,
         sceneCoords = (args and args.sceneCoords) or false,
         color = (args and args.color) or nil
     }
+end
+
+local _rawDrawBox = Graphics.drawBox
+function Graphics.drawBox(t, ...)
+    if type(t) == "table" and t.texture and type(t.texture) == "table" and t.texture._isCaptureBuffer then
+        local buf = t.texture
+        local tw = t.width or buf.width
+        local th = t.height or buf.height
+        if tw <= 0 or th <= 0 then return end
+        for _, d in ipairs(buf._draws) do
+            local sp = d.sprite
+            local oldPos = sp.position
+            local oldX, oldY = sp.x, sp.y
+            local cx = (t.x or 0) + tw * 0.5
+            local cy = (t.y or 0) + th * 0.5
+            sp.position = { x = cx, y = cy }
+            sp:draw{ frame = d.frame, color = d.color, sceneCoords = t.sceneCoords }
+            sp.position = oldPos
+            sp.x, sp.y = oldX, oldY
+        end
+        return
+    end
+    return _rawDrawBox(t, ...)
 end
 
 Sprite = setmetatable({
@@ -2814,15 +2949,19 @@ Sprite = setmetatable({
     __call = function(_, opts)
         opts = opts or {}
         local tex = opts.texture or 0
+        local frames = math.max(1, math.floor(opts.frames or 1))
         local w, h = 0, 0
         if type(tex) == 'table' then w = tex.width or 0; h = tex.height or 0 elseif tex ~= 0 then w, h = Graphics.getImageSize(tex) end
+        if frames > 1 and h > 0 then h = math.floor(h / frames) end
         return setmetatable({
             texture = tex,
+            frames = frames,
             x = opts.x or 0,
             y = opts.y or 0,
+            position = opts.position,
             width = opts.width or w,
             height = opts.height or h,
-            pivot = opts.pivot or {x = 0, y = 0},
+            pivot = opts.align or opts.pivot or {x = 0, y = 0},
             texpivot = opts.texpivot or {x = 0, y = 0},
             scale = opts.scale or {x = 1, y = 1}
         }, _SpriteMT)
@@ -2835,7 +2974,7 @@ function math.sign(x) if x > 0 then return 1 elseif x < 0 then return -1 else re
 function math.clamp(x, a, b) return math.max(a, math.min(b, x)) end
 
 LegacyRNG = { generateNumber = function() return math.random() end }
-Shader = { fromFile = function() return {} end }
+Shader = setmetatable({ fromFile = function() return { compileFromFile = function() end } end }, { __call = function() return { compileFromFile = function() end } end })
 Misc.multiResolveFile = function(...)
     for _, name in ipairs({...}) do
         local p = Misc.resolveFile(name)
@@ -2891,7 +3030,7 @@ end
 
 
 
-_XTechGlobalEvents = { onStart={}, onTick={}, onTickEnd={}, onDraw={}, onPlayerHurt={}, onPlayerHarm={}, onExit={}, onNPCHarm={}, onNPCKill={}, onPostNPCKill={}, onPostNPCCollect={} }
+_XTechGlobalEvents = { onStart={}, onTick={}, onTickEnd={}, onCameraUpdate={}, onDraw={}, onPlayerHurt={}, onPlayerHarm={}, onExit={}, onNPCHarm={}, onNPCKill={}, onPostNPCKill={}, onPostNPCCollect={} }
 function registerEvent(tbl, evt, fnName)
     if type(tbl) ~= "table" or not evt then return end
     local f = tbl[fnName or evt]
@@ -3230,7 +3369,7 @@ function cp.addPowerup(name, libPath, items)
             onTouch = function(v, p)
                 if p.forcedState ~= 0 or p.deathTimer > 0 then return true end
                 if cp.getCurrentName(p) == name then
-                    local snd = (type(lib.collectSounds) == "table" and lib.collectSounds.reserve) or 12
+                    local snd = (type(lib.collectSounds) == "table" and lib.collectSounds.reserve) or (type(lib.apSounds) == "table" and lib.apSounds.reserve) or 12
                     SFX.play(snd)
                     Player.playTransform(p.idx, lib.basePowerup or 2, v.id, false, true)
                     _XTechDispatchEvent("onPostNPCCollect", v, p)
@@ -3245,7 +3384,7 @@ function cp.addPowerup(name, libPath, items)
                     p.reservePowerup = savedReserve
                 end
                 local isSmoke = (lib.forcedStateType == 2)
-                local snd = (type(lib.collectSounds) == "table" and lib.collectSounds.upgrade) or (isSmoke and 34 or 6)
+                local snd = (type(lib.collectSounds) == "table" and lib.collectSounds.upgrade) or (type(lib.apSounds) == "table" and lib.apSounds.upgrade) or (isSmoke and 34 or 6)
                 SFX.play(snd)
                 Player.playTransform(p.idx, lib.basePowerup or 2, v.id, isSmoke, false)
                 v:kill(9)
@@ -3922,6 +4061,7 @@ void onDraw()
 {
     if(!s_L || GameMenu || LevelEditor || GameOutro)
         return;
+    dispatchGlobalEvent("onCameraUpdate");
     dispatchGlobalEvent("onDraw");
     callGlobalVoid("onDraw");
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i) { if(s_hideNextDraw[i] > 0) s_hideNextDraw[i]--; }
