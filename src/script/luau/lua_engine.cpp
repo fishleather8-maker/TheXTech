@@ -252,6 +252,13 @@ static void ensureGlobalDirsCached()
 static std::string resolveFileAny(const std::string& relPath, bool checkGlobalAssets = true)
 {
     if(relPath.empty()) return "";
+    if(relPath[0] == '/' || relPath.find("://") != std::string::npos ||
+       relPath.rfind("saf:", 0) == 0 || relPath.rfind("content:", 0) == 0 ||
+       (relPath.size() > 2 && relPath[1] == ':'))
+    {
+        if(Files::fileExists(relPath))
+            return relPath;
+    }
 
     // Handle subdirectories (like powerups/file.ini) by splitting and scanning subfolder with DirListCI
     auto slash = relPath.find('/');
@@ -919,7 +926,8 @@ static int l_npc_harm(lua_State* L)
     NpcHandle* u = (NpcHandle*)luaL_checkudata(L, 1, "XTechNPC");
     int rIdx = resolveNpcIdx(u);
     int reason = (lua_gettop(L) >= 2 && !lua_isnil(L, 2)) ? (int)lua_tointeger(L, 2) : 3;
-    int culprit = (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) ? (int)lua_tointeger(L, 3) : 0;
+    int defCulprit = (reason == 1 || reason == 7 || reason == 8 || reason == 10) ? 1 : 0;
+    int culprit = (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) ? (int)lua_tointeger(L, 3) : defCulprit;
     if(rIdx >= 1 && rIdx <= numNPCs)
         NPCHit(rIdx, reason, culprit);
     return 0;
@@ -1360,6 +1368,7 @@ static int l_Defines_index(lua_State* L)
     else if(strcmp(k, "npc_grav") == 0) lua_pushnumber(L, numToD(Physics.NPCGravity));
     else if(strcmp(k, "stophit") == 0 || strcmp(k, "stopHit") == 0) lua_pushinteger(L, StopHit);
     else if(strcmp(k, "levelFreeze") == 0) lua_pushboolean(L, 0);
+    else if(strncmp(k, "cheat_", 6) == 0) lua_pushboolean(L, 0);
     else { lua_rawget(L, 1); if(lua_isnil(L, -1)) { lua_pop(L, 1); lua_pushnumber(L, 0); } }
     return 1;
 }
@@ -2182,6 +2191,7 @@ static int l_Effect_spawn(lua_State* L)
         if(lua_isnumber(L, -1)) y = lua_tonumber(L, -1);
         lua_pop(L, 1);
     }
+    if(id == 73 && numPlayers >= 1 && Player[1].Character != 5) id = 75;
     int safeId = (id >= 1 && id <= maxEffectType) ? id : 131;
     Location_t loc; loc.X = dToNum(x); loc.Y = dToNum(y);
     NewEffect(static_cast<decltype(EFFID_SMOKE_S5)>(safeId), loc);
@@ -2592,8 +2602,8 @@ HARM_TYPE_LAVA = 6
 HARM_TYPE_SPINJUMP = 8
 HARM_TYPE_OFFSCREEN = 9
 HARM_TYPE_VANISH = 9
-HARM_TYPE_TAIL = 10
-HARM_TYPE_SWORD = 11
+HARM_TYPE_TAIL = 7
+HARM_TYPE_SWORD = 10
 
 function table.iclone(t)
     local out = {}
