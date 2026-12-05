@@ -35,6 +35,7 @@
 #include "sdl_proxy/sdl_stdinc.h"
 #include "sdl_proxy/mixer.h"
 #include "blocks.h"
+#include "layers.h"
 #include "effect.h"
 #include "eff_id.h"
 #include "sound.h"
@@ -496,6 +497,32 @@ static inline int resolveNpcIdx(const NpcHandle* u)
     }
     return u->idx;
 }
+
+static bool s_weakLava = false;
+static int s_blockLogicalId[maxBlocks + 1] = {};
+static std::vector<int> s_freeSpawnedBlocks;
+
+static int mapLogicalBlockTypeToVanilla(int id)
+{
+    if(id >= 1 && id <= maxBlockType) return id;
+    if(id == 1378 || id == 1382) return 299;
+    if(id == 1379 || id == 1383) return 300;
+    return 1;
+}
+
+struct DeferredDrawBox {
+    bool isTextured = false;
+    int texId = 0;
+    int x = 0, y = 0, w = 0, h = 0;
+    int sx = 0, sy = 0, sw = 0, sh = 0;
+    double rot = 0.0;
+    unsigned int flip = 0;
+    XTColor col = XTColor(255, 255, 255, 255);
+};
+static bool s_inPreDrawPlayer = false;
+static bool s_drewPowerupThisFrame[MAX_PLR_SLOTS] = {};
+static std::vector<DeferredDrawBox> s_deferredDraws;
+
 struct BlkHandle { int idx; };
 struct PlrKeysHandle { int idx; };
 
@@ -1324,16 +1351,116 @@ static int l_blk_remove(lua_State* L)
     return 0;
 }
 
+
+static int l_blk_delete(lua_State* L)
+{
+    BlkHandle* u = (BlkHandle*)luaL_checkudata(L, 1, "XTechBlock");
+    int idx = u->idx;
+    if(idx < 1 || idx > numBlock) return 0;
+    Block[idx].Hidden = true;
+    Block[idx].Type = 0;
+    s_blockLogicalId[idx] = 0;
+    syncLayersTrees_Block(idx);
+    s_freeSpawnedBlocks.push_back(idx);
+    return 0;
+}
+
+static int l_blk_collide(lua_State* L)
+{
+    BlkHandle* u = (BlkHandle*)luaL_checkudata(L, 1, "XTechBlock");
+    if(u->idx < 1 || u->idx > numBlock || Block[u->idx].Hidden) { lua_pushboolean(L, 0); return 1; }
+    double ox = 0, oy = 0, ow = 0, oh = 0;
+    if(lua_istable(L, 2) || lua_isuserdata(L, 2))
+    {
+        lua_getfield(L, 2, "x"); ox = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : 0.0; lua_pop(L, 1);
+        lua_getfield(L, 2, "y"); oy = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : 0.0; lua_pop(L, 1);
+        lua_getfield(L, 2, "width"); ow = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : 0.0; lua_pop(L, 1);
+        lua_getfield(L, 2, "height"); oh = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : 0.0; lua_pop(L, 1);
+    }
+    else { lua_pushboolean(L, 0); return 1; }
+    const Location_t& bl = Block[u->idx].Location;
+    double bx = numToD(bl.X), by = numToD(bl.Y), bw = numToD(bl.Width), bh = numToD(bl.Height);
+    bool hit = (bx < ox + ow) && (bx + bw > ox) && (by < oy + oh) && (by + bh > oy);
+    lua_pushboolean(L, hit ? 1 : 0);
+    return 1;
+}
+
+static int l_blk_collidesWith(lua_State* L)
+{
+    BlkHandle* u = (BlkHandle*)luaL_checkudata(L, 1, "XTechBlock");
+    if(u->idx < 1 || u->idx > numBlock || Block[u->idx].Hidden || !lua_isuserdata(L, 2)) { lua_pushinteger(L, 0); return 1; }
+    PlrHandle* p = (PlrHandle*)lua_touserdata(L, 2);
+    if(!p || p->idx < 1 || p->idx > numPlayers) { lua_pushinteger(L, 0); return 1; }
+    const Location_t& bl = Block[u->idx].Location;
+    const Location_t& pl = Player[p->idx].Location;
+    double px1 = numToD(pl.X) - 2.0, py1 = numToD(pl.Y) - 2.0;
+    double px2 = numToD(pl.X) + numToD(pl.Width) + 2.0, py2 = numToD(pl.Y) + numToD(pl.Height) + 2.0;
+    double bx1 = numToD(bl.X), by1 = numToD(bl.Y), bx2 = bx1 + numToD(bl.Width), by2 = by1 + numToD(bl.Height);
+    if(px2 <= bx1 || px1 >= bx2 || py2 <= by1 || py1 >= by2) { lua_pushinteger(L, 0); return 1; }
+    double dTop = std::abs(py2 - 2.0 - by1), dBot = std::abs(py1 + 2.0 - by2);
+    double dLeft = std::abs(px2 - 2.0 - bx1), dRight = std::abs(px1 + 2.0 - bx2);
+    double m = std::min({dTop, dBot, dLeft, dRight});
+    if(m == dTop) lua_pushinteger(L, 1);
+    else if(m == dRight) lua_pushinteger(L, 2);
+    else if(m == dBot) lua_pushinteger(L, 3);
+    else lua_pushinteger(L, 4);
+    return 1;
+}
+
+static int l_blk_newindex(lua_State* L)
+{
+    BlkHandle* u = (BlkHandle*)luaL_checkudata(L, 1, "XTechBlock");
+    if(u->idx < 1 || u->idx > numBlock) return 0;
+    const char* k = luaL_checkstring(L, 2);
+    auto& b = Block[u->idx];
+    if(strcmp(k, "x") == 0) { b.Location.X = dToNum(lua_tonumber(L, 3)); syncLayersTrees_Block(u->idx); }
+    else if(strcmp(k, "y") == 0) { b.Location.Y = dToNum(lua_tonumber(L, 3)); syncLayersTrees_Block(u->idx); }
+    else if(strcmp(k, "width") == 0) { b.Location.Width = dToNum(lua_tonumber(L, 3)); syncLayersTrees_Block(u->idx); }
+    else if(strcmp(k, "height") == 0) { b.Location.Height = dToNum(lua_tonumber(L, 3)); syncLayersTrees_Block(u->idx); }
+    else if(strcmp(k, "hidden") == 0 || strcmp(k, "isHidden") == 0) { b.Hidden = lua_toboolean(L, 3) != 0; syncLayersTrees_Block(u->idx); }
+    return 0;
+}
+
+static int l_Block_spawn(lua_State* L)
+{
+    int id = (int)luaL_checkinteger(L, 1);
+    double x = luaL_checknumber(L, 2);
+    double y = luaL_checknumber(L, 3);
+    int idx = 0;
+    if(!s_freeSpawnedBlocks.empty()) { idx = s_freeSpawnedBlocks.back(); s_freeSpawnedBlocks.pop_back(); }
+    else if(numBlock < maxBlocks - 10) idx = ++numBlock;
+    if(idx <= 0) { lua_pushnil(L); return 1; }
+    int physId = mapLogicalBlockTypeToVanilla(id);
+    Block[idx] = Block_t();
+    Block[idx].Type = (vbint_t)physId;
+    Block[idx].DefaultType = (vbint_t)physId;
+    s_blockLogicalId[idx] = (id > maxBlockType) ? id : 0;
+    Block[idx].Location.X = dToNum(x);
+    Block[idx].Location.Y = dToNum(y);
+    Block[idx].Location.Width = dToNum(32.0);
+    Block[idx].Location.Height = dToNum(32.0);
+    Block[idx].Hidden = false;
+    syncLayersTrees_Block(idx);
+    lua_getfield(L, LUA_REGISTRYINDEX, "_XTechBlkData");
+    if(lua_istable(L, -1)) { lua_pushnil(L); lua_rawseti(L, -2, idx); }
+    lua_pop(L, 1);
+    pushBlock(L, idx);
+    return 1;
+}
+
 static int l_blk_index(lua_State* L)
 {
     BlkHandle* u = (BlkHandle*)luaL_checkudata(L, 1, "XTechBlock");
     const char* k = luaL_checkstring(L, 2);
     if(strcmp(k, "hit") == 0) { lua_pushcfunction(L, l_blk_hit, "hit"); return 1; }
     if(strcmp(k, "remove") == 0) { lua_pushcfunction(L, l_blk_remove, "remove"); return 1; }
+    if(strcmp(k, "delete") == 0) { lua_pushcfunction(L, l_blk_delete, "delete"); return 1; }
+    if(strcmp(k, "collide") == 0) { lua_pushcfunction(L, l_blk_collide, "collide"); return 1; }
+    if(strcmp(k, "collidesWith") == 0) { lua_pushcfunction(L, l_blk_collidesWith, "collidesWith"); return 1; }
     if(strcmp(k, "mem") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
         BlkHandle* bu = (BlkHandle*)luaL_checkudata(LL, 1, "XTechBlock");
         int off = (int)luaL_checkinteger(LL, 2);
-        if(bu->idx >= 1 && bu->idx <= numBlock && off == 0x5A)
+        if(bu->idx >= 1 && bu->idx <= numBlock && (off == 0x5A || off == 0x1C))
             lua_pushboolean(LL, Block[bu->idx].Hidden ? 1 : 0);
         else
             lua_pushboolean(LL, 0);
@@ -1344,13 +1471,21 @@ static int l_blk_index(lua_State* L)
     if(u->idx < 1 || u->idx > numBlock) { lua_pushnil(L); return 1; }
     const auto& b = Block[u->idx];
     if(strcmp(k, "idx") == 0) lua_pushinteger(L, u->idx);
-    else if(strcmp(k, "id") == 0) lua_pushinteger(L, (int)b.Type);
+    else if(strcmp(k, "id") == 0) lua_pushinteger(L, s_blockLogicalId[u->idx] > 0 ? s_blockLogicalId[u->idx] : (int)b.Type);
     else if(strcmp(k, "x") == 0) lua_pushnumber(L, numToD(b.Location.X));
     else if(strcmp(k, "y") == 0) lua_pushnumber(L, numToD(b.Location.Y));
     else if(strcmp(k, "width") == 0) lua_pushnumber(L, numToD(b.Location.Width));
     else if(strcmp(k, "height") == 0) lua_pushnumber(L, numToD(b.Location.Height));
     else if(strcmp(k, "hidden") == 0 || strcmp(k, "isHidden") == 0) lua_pushboolean(L, b.Hidden);
     else if(strcmp(k, "contentID") == 0) lua_pushinteger(L, (int)b.Special);
+    else if(strcmp(k, "data") == 0)
+    {
+        lua_getfield(L, LUA_REGISTRYINDEX, "_XTechBlkData");
+        if(lua_isnil(L, -1)) { lua_pop(L, 1); lua_newtable(L); lua_pushvalue(L, -1); lua_setfield(L, LUA_REGISTRYINDEX, "_XTechBlkData"); }
+        lua_rawgeti(L, -1, u->idx);
+        if(!lua_istable(L, -1)) { lua_pop(L, 1); lua_newtable(L); lua_pushvalue(L, -1); lua_rawseti(L, -3, u->idx); }
+        lua_remove(L, -2);
+    }
     else lua_pushnil(L);
     return 1;
 }
@@ -1359,7 +1494,8 @@ static int l_blk_index(lua_State* L)
 static int l_Defines_index(lua_State* L)
 {
     const char* k = luaL_checkstring(L, 2);
-    if(strcmp(k, "stophit") == 0 || strcmp(k, "stopHit") == 0) StopHit = (int)lua_tointeger(L, 3);
+    if(strcmp(k, "weak_lava") == 0) s_weakLava = (lua_toboolean(L, 3) != 0);
+    else if(strcmp(k, "stophit") == 0 || strcmp(k, "stopHit") == 0) StopHit = (int)lua_tointeger(L, 3);
     else if(strcmp(k, "jumpheight") == 0) lua_pushinteger(L, Physics.PlayerJumpHeight);
     else if(strcmp(k, "player_grav") == 0) lua_pushnumber(L, numToD(Physics.PlayerGravity));
     else if(strcmp(k, "player_runspeed") == 0) lua_pushnumber(L, (double)Physics.PlayerRunSpeed - 0.25);
@@ -1368,6 +1504,7 @@ static int l_Defines_index(lua_State* L)
     else if(strcmp(k, "npc_grav") == 0) lua_pushnumber(L, numToD(Physics.NPCGravity));
     else if(strcmp(k, "stophit") == 0 || strcmp(k, "stopHit") == 0) lua_pushinteger(L, StopHit);
     else if(strcmp(k, "levelFreeze") == 0) lua_pushboolean(L, 0);
+    else if(strcmp(k, "weak_lava") == 0) lua_pushboolean(L, s_weakLava ? 1 : 0);
     else if(strncmp(k, "cheat_", 6) == 0) lua_pushboolean(L, 0);
     else { lua_rawget(L, 1); if(lua_isnil(L, -1)) { lua_pop(L, 1); lua_pushnumber(L, 0); } }
     return 1;
@@ -1966,6 +2103,7 @@ static int l_Graphics_drawBox(lua_State* L)
             y = numToD(vScreen[1].CameraAddY()) + y;
         }
 
+        double prio = getD("priority", -25.0);
         if(texId >= 1 && texId <= (int)s_images.size() && s_images[texId - 1]->inited)
         {
             StdPicture& pic = *s_images[texId - 1];
@@ -1976,12 +2114,30 @@ static int l_Graphics_drawBox(lua_State* L)
             unsigned int flip = X_FLIP_NONE;
             if(w < 0) { w = -w; flip = 1; }
             if(centered) { x -= w * 0.5; y -= h * 0.5; }
-            XRender::renderTextureScaleEx((int)x, (int)y, (int)w, (int)h, pic, sx, sy, sw, sh, (int16_t)rot, nullptr, flip, col);
+            if(s_inPreDrawPlayer && prio >= -25.0)
+            {
+                DeferredDrawBox dd;
+                dd.isTextured = true; dd.texId = texId;
+                dd.x = (int)x; dd.y = (int)y; dd.w = (int)w; dd.h = (int)h;
+                dd.sx = sx; dd.sy = sy; dd.sw = sw; dd.sh = sh;
+                dd.rot = rot; dd.flip = flip; dd.col = col;
+                s_deferredDraws.push_back(dd);
+            }
+            else
+                XRender::renderTextureScaleEx((int)x, (int)y, (int)w, (int)h, pic, sx, sy, sw, sh, (int16_t)rot, nullptr, flip, col);
         }
         else
         {
             if(centered) { x -= w * 0.5; y -= h * 0.5; }
-            XRender::renderRect((int)x, (int)y, (int)w, (int)h, col, true);
+            if(s_inPreDrawPlayer && prio >= -25.0)
+            {
+                DeferredDrawBox dd;
+                dd.isTextured = false;
+                dd.x = (int)x; dd.y = (int)y; dd.w = (int)w; dd.h = (int)h; dd.col = col;
+                s_deferredDraws.push_back(dd);
+            }
+            else
+                XRender::renderRect((int)x, (int)y, (int)w, (int)h, col, true);
         }
         return 0;
     }
@@ -2202,6 +2358,77 @@ static int l_Effect_spawn(lua_State* L)
     lua_pushnumber(L, 16); lua_setfield(L, -2, "height");
     lua_pushnumber(L, 0); lua_setfield(L, -2, "speedX");
     lua_pushnumber(L, 0); lua_setfield(L, -2, "speedY");
+    return 1;
+}
+
+
+static int l_Effect_count(lua_State* L)
+{
+    lua_pushinteger(L, numEffects);
+    return 1;
+}
+
+static int l_Liquid_getIntersecting(lua_State* L)
+{
+    double x1 = luaL_checknumber(L, 1), y1 = luaL_checknumber(L, 2);
+    double x2 = luaL_checknumber(L, 3), y2 = luaL_checknumber(L, 4);
+    Location_t box; box.X = dToNum(x1); box.Y = dToNum(y1); box.Width = dToNum(x2 - x1); box.Height = dToNum(y2 - y1);
+    lua_newtable(L);
+    int out = 1;
+    for(int i = 1; i <= numWater; ++i)
+    {
+        if(Water[i].Hidden) continue;
+        Location_t wl;
+        wl.X = Water[i].Location.X; wl.Y = Water[i].Location.Y;
+        wl.Width = Water[i].Location.Width; wl.Height = Water[i].Location.Height;
+        if(aabbOverlap(box, wl))
+        {
+            lua_newtable(L);
+            lua_pushnumber(L, numToD(wl.X)); lua_setfield(L, -2, "x");
+            lua_pushnumber(L, numToD(wl.Y)); lua_setfield(L, -2, "y");
+            lua_pushnumber(L, numToD(wl.Width)); lua_setfield(L, -2, "width");
+            lua_pushnumber(L, numToD(wl.Height)); lua_setfield(L, -2, "height");
+            lua_pushboolean(L, (int)Water[i].Type == PHYSID_QUICKSAND ? 1 : 0); lua_setfield(L, -2, "isQuicksand");
+            lua_newtable(L); lua_pushboolean(L, 0); lua_setfield(L, -2, "isHidden"); lua_setfield(L, -2, "layer");
+            lua_rawseti(L, -2, out++);
+        }
+    }
+    return 1;
+}
+
+static int l_BGO_getIntersecting(lua_State* L)
+{
+    double x1 = luaL_checknumber(L, 1), y1 = luaL_checknumber(L, 2);
+    double x2 = luaL_checknumber(L, 3), y2 = luaL_checknumber(L, 4);
+    Location_t box; box.X = dToNum(x1); box.Y = dToNum(y1); box.Width = dToNum(x2 - x1); box.Height = dToNum(y2 - y1);
+    lua_newtable(L);
+    int out = 1;
+    for(int i = 1; i <= numBackground; ++i)
+    {
+        const auto& b = Background[i];
+        if(b.Hidden) continue;
+        Location_t bl;
+        bl.X = b.Location.X; bl.Y = b.Location.Y;
+        bl.Width = dToNum((double)(BackgroundWidth[b.Type] > 0 ? BackgroundWidth[b.Type] : 32));
+        bl.Height = dToNum((double)(BackgroundHeight[b.Type] > 0 ? BackgroundHeight[b.Type] : 32));
+        if(aabbOverlap(box, bl))
+        {
+            lua_newtable(L);
+            lua_pushinteger(L, i); lua_setfield(L, -2, "idx");
+            lua_pushinteger(L, (int)b.Type); lua_setfield(L, -2, "id");
+            lua_pushnumber(L, numToD(bl.X)); lua_setfield(L, -2, "x");
+            lua_pushnumber(L, numToD(bl.Y)); lua_setfield(L, -2, "y");
+            lua_pushnumber(L, numToD(bl.Width)); lua_setfield(L, -2, "width");
+            lua_pushnumber(L, numToD(bl.Height)); lua_setfield(L, -2, "height");
+            lua_getfield(L, LUA_REGISTRYINDEX, "_XTechBgoData");
+            if(lua_isnil(L, -1)) { lua_pop(L, 1); lua_newtable(L); lua_pushvalue(L, -1); lua_setfield(L, LUA_REGISTRYINDEX, "_XTechBgoData"); }
+            lua_rawgeti(L, -1, i);
+            if(!lua_istable(L, -1)) { lua_pop(L, 1); lua_newtable(L); lua_pushvalue(L, -1); lua_rawseti(L, -3, i); }
+            lua_remove(L, -2);
+            lua_setfield(L, -2, "data");
+            lua_rawseti(L, -2, out++);
+        }
+    }
     return 1;
 }
 
@@ -2427,6 +2654,7 @@ static void registerAPI(lua_State* L)
 
     luaL_newmetatable(L, "XTechBlock");
     regFn(L, "__index", l_blk_index);
+    regFn(L, "__newindex", l_blk_newindex);
     lua_pop(L, 1);
 
     // Player global + player shortcut
@@ -2455,6 +2683,7 @@ static void registerAPI(lua_State* L)
     lua_newtable(L);
     regFn(L, "get", l_Block_get);
     regFn(L, "getIntersecting", l_Block_getIntersecting);
+    regFn(L, "spawn", l_Block_spawn);
     lua_newtable(L);
     regFn(L, "__call", l_Block_call);
     lua_setmetatable(L, -2);
@@ -2481,7 +2710,7 @@ static void registerAPI(lua_State* L)
 
     // SFX, Effect, Misc, Camera, lunatime
     lua_newtable(L); regFn(L, "play", l_SFX_play); regFn(L, "open", l_SFX_open); regFn(L, "create", l_SFX_play); lua_setglobal(L, "SFX");
-    lua_newtable(L); regFn(L, "spawn", l_Effect_spawn); lua_setglobal(L, "Effect");
+    lua_newtable(L); regFn(L, "spawn", l_Effect_spawn); regFn(L, "count", l_Effect_count); lua_setglobal(L, "Effect");
 
     lua_newtable(L);
     regFn(L, "log", l_Misc_log);
@@ -2489,7 +2718,9 @@ static void registerAPI(lua_State* L)
     regFn(L, "resolveGraphicsFile", l_Misc_resolveFile);
     lua_setglobal(L, "Misc");
 
-    lua_newtable(L); regFn(L, "get", l_Camera_get); lua_setglobal(L, "Camera");
+    lua_newtable(L); regFn(L, "getIntersecting", l_Liquid_getIntersecting); lua_setglobal(L, "Liquid");
+    lua_newtable(L); regFn(L, "getIntersecting", l_BGO_getIntersecting); lua_setglobal(L, "BGO");
+    lua_newtable(L); regFn(L, "get", l_Camera_get); lua_newtable(L); regFn(L, "__call", [](lua_State* LL)->int{ return l_Camera_get(LL); }); lua_setmetatable(L, -2); lua_setglobal(L, "Camera");
     lua_newtable(L); lua_newtable(L); regFn(L, "__index", l_camera_index); regFn(L, "__newindex", l_camera_newindex); lua_setmetatable(L, -2); lua_setglobal(L, "camera");
 
     lua_newtable(L);
@@ -2521,6 +2752,17 @@ static void registerAPI(lua_State* L)
         }
     }
     lua_setglobal(L, "_XTechNonHittableSet");
+
+    lua_newtable(L);
+    for(int id = 1; id <= maxBlockType; ++id)
+    {
+        if(BlockKills[id] || BlockKills2[id])
+        {
+            lua_pushboolean(L, 1);
+            lua_rawseti(L, -2, id);
+        }
+    }
+    lua_setglobal(L, "_XTechLavaSet");
 
     lua_pushcfunction(L, l_require, "require");
     lua_setglobal(L, "require");
@@ -2935,6 +3177,7 @@ function _SpriteMT:draw(args)
         rotation = self.rotation or 0,
         centered = true,
         sceneCoords = (args and args.sceneCoords) or false,
+        priority = (args and args.priority) or self.priority or -25,
         color = (args and args.color) or nil
     }
 end
@@ -2953,7 +3196,7 @@ function Graphics.drawBox(t, ...)
             local cx = (t.x or 0) + tw * 0.5
             local cy = (t.y or 0) + th * 0.5
             sp.position = { x = cx, y = cy }
-            sp:draw{ frame = d.frame, color = d.color, sceneCoords = t.sceneCoords }
+            sp:draw{ frame = d.frame, color = d.color, sceneCoords = t.sceneCoords, priority = t.priority }
             sp.position = oldPos
             sp.x, sp.y = oldX, oldY
         end
@@ -3039,6 +3282,24 @@ local _listMT = {
         return res
     end
 }
+
+lunatime.drawtick = lunatime.tick
+Block.LAVA = setmetatable({}, _listMT)
+Block.LAVA_MAP = _XTechLavaSet or table.map{30, 371, 404, 405, 406, 420}
+function BGO.iterateIntersecting(x1, y1, x2, y2)
+    local list = BGO.getIntersecting(x1, y1, x2, y2)
+    local i = 0
+    return function()
+        i = i + 1
+        if i <= #list then return i, list[i] end
+    end
+end
+function Misc.canCollideWith(a, b)
+    if not a or not b then return false end
+    if b.isHidden then return false end
+    return true
+end
+
 Block.SOLID = setmetatable({}, _listMT)
 Block.PLAYER = setmetatable({}, _listMT)
 Block.NONSOLID = setmetatable({}, _listMT)
@@ -3055,7 +3316,7 @@ end
 
 
 
-_XTechGlobalEvents = { onStart={}, onTick={}, onTickEnd={}, onCameraUpdate={}, onDraw={}, onPlayerHurt={}, onPlayerHarm={}, onExit={}, onNPCHarm={}, onNPCKill={}, onPostNPCKill={}, onPostNPCCollect={} }
+_XTechGlobalEvents = { onStart={}, onTick={}, onTickEnd={}, onCameraUpdate={}, onDraw={}, onCameraDraw={}, onPlayerHurt={}, onPlayerHarm={}, onExit={}, onNPCHarm={}, onNPCKill={}, onPostNPCKill={}, onPostNPCCollect={} }
 function registerEvent(tbl, evt, fnName)
     if type(tbl) ~= "table" or not evt then return end
     local f = tbl[fnName or evt]
@@ -3233,7 +3494,8 @@ function colliders.getColliding(args)
     if not bx then return out end
     local x1, y1, x2, y2 = bx, by, bx + bw, by + bh
     local list
-    if args.btype == colliders.BLOCK then
+    local isLavaFilter = (args.b == Block.LAVA or args.a == Block.LAVA)
+    if args.btype == colliders.BLOCK or isLavaFilter then
         list = Block.getIntersecting(x1, y1, x2, y2)
     else
         list = NPC.getIntersecting(x1, y1, x2, y2)
@@ -3241,6 +3503,7 @@ function colliders.getColliding(args)
     local isNpcIdList = (args.btype ~= colliders.BLOCK and type(args.b) == "table" and not args.b.x)
     for _, obj in ipairs(list) do
         local ok = (obj ~= args.a)
+        if ok and isLavaFilter and not Block.LAVA_MAP[obj.id] then ok = false end
         if ok and isNpcIdList and not args.filter then
             local cfg = NPC.config[obj.id]
             if obj.friendly or obj.isHidden or _XTechNonHittableSet[obj.id]
@@ -3505,13 +3768,25 @@ function _XTechPowerupsTickEnd()
     end
 end
 
+function _XTechPowerupsDrawForPlayer(idx)
+    local p = Player.get(idx)
+    if not p then return end
+    local name = cp.getCurrentName(p)
+    if name and cp._powerups[name] and _cpEnabledFor[p.idx] == name then
+        local lib = cp._powerups[name]
+        if type(lib.onDrawPowerup) == "function" then lib.onDrawPowerup(p) end
+    end
+end
+
 function _XTechPowerupsDraw()
     for _, p in ipairs(Player.get()) do
-        local name = cp.getCurrentName(p)
-        if name and cp._powerups[name] and _cpEnabledFor[p.idx] == name then
-            local lib = cp._powerups[name]
-            if type(lib.onDrawPowerup) == "function" then
-                lib.onDrawPowerup(p)
+        if not _XTechSkipDrawPlr or not _XTechSkipDrawPlr[p.idx] then
+            local name = cp.getCurrentName(p)
+            if name and cp._powerups[name] then
+                local lib = cp._powerups[name]
+                if type(lib.onDrawPowerup) == "function" then
+                    lib.onDrawPowerup(p)
+                end
             end
         end
     end
@@ -3587,7 +3862,13 @@ local mods = {
         getName = function(c) return ({"mario", "luigi", "peach", "toad", "link"})[c] or "mario" end,
         getBaseID = function(c) return c or 1 end
     },
-    ["npcs/AI/goalTape"] = { playerInfo = {} }
+    ["npcs/AI/goalTape"] = { playerInfo = {} },
+    ["blocks/blockutils"] = {
+        visible = function(cam, x, y, w, h)
+            if not cam then return true end
+            return (x + w > cam.x and x < cam.x + cam.width and y + h > cam.y and y < cam.y + cam.height)
+        end
+    }
 }
 _XTechBuiltinMods = mods
 )LUA");
@@ -3768,12 +4049,34 @@ void _xtech_clear_custom(int slot) {
 namespace LuaEngine
 {
 
+
+static bool dispatchGlobalEvent1(const char* evt, int arg1)
+{
+    if(!s_L) return false;
+    lua_getglobal(s_L, "_XTechDispatchEvent");
+    if(!lua_isfunction(s_L, -1)) { lua_pop(s_L, 1); return false; }
+    lua_pushstring(s_L, evt);
+    lua_pushinteger(s_L, arg1);
+    if(lua_pcall(s_L, 2, 1, 0) != 0)
+    {
+        reportError(s_L, evt);
+        return false;
+    }
+    bool res = lua_toboolean(s_L, -1) != 0;
+    lua_pop(s_L, 1);
+    return res;
+}
+
 void unload()
 {
     s_loaded = false;
     s_tickCount = 0;
     s_npcCallbacks.clear();
     s_images.clear();
+    std::memset(s_blockLogicalId, 0, sizeof(s_blockLogicalId));
+    s_freeSpawnedBlocks.clear();
+    s_weakLava = false;
+    s_deferredDraws.clear();
     s_playerCalibs.clear();
     s_imageCache.clear();
     s_uidToIdx.clear();
@@ -4093,9 +4396,37 @@ void onTickEnd()
 void onDraw()
 {
     if(!s_L || GameMenu || LevelEditor || GameOutro)
+    {
+        s_deferredDraws.clear();
         return;
+    }
+
+    // Flush >= -25 priority overlays queued during onPreDrawPlayer (Propeller, Rock, FlyingStar, Cape frontFacing)
+    for(const auto& dd : s_deferredDraws)
+    {
+        if(dd.isTextured && dd.texId >= 1 && dd.texId <= (int)s_images.size() && s_images[dd.texId - 1]->inited)
+            XRender::renderTextureScaleEx(dd.x, dd.y, dd.w, dd.h, *s_images[dd.texId - 1], dd.sx, dd.sy, dd.sw, dd.sh, (int16_t)dd.rot, nullptr, dd.flip, dd.col);
+        else if(!dd.isTextured)
+            XRender::renderRect(dd.x, dd.y, dd.w, dd.h, dd.col, true);
+    }
+    s_deferredDraws.clear();
+
+    // Mark players whose onDrawPowerup already ran during onPreDrawPlayer so it never runs twice
+    lua_newtable(s_L);
+    for(int i = 1; i < MAX_PLR_SLOTS; ++i)
+    {
+        if(s_drewPowerupThisFrame[i])
+        {
+            lua_pushboolean(s_L, 1);
+            lua_rawseti(s_L, -2, i);
+            s_drewPowerupThisFrame[i] = false;
+        }
+    }
+    lua_setglobal(s_L, "_XTechSkipDrawPlr");
+
     dispatchGlobalEvent("onCameraUpdate");
     dispatchGlobalEvent("onDraw");
+    dispatchGlobalEvent1("onCameraDraw", 1);
     callGlobalVoid("onDraw");
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i) { if(s_hideNextDraw[i] > 0) s_hideNextDraw[i]--; }
     if(s_statusTimer > 0 && !s_statusMsg.empty())
@@ -4333,6 +4664,79 @@ void onKillNPC(int npcIdx, int reason)
         lua_pop(s_L, 1);
     if(s_npcUid[npcIdx] != 0) s_uidToIdx.erase(s_npcUid[npcIdx]);
     s_npcUid[npcIdx] = 0;
+}
+
+
+void onPreDrawPlayer(Player_t& p, int Z)
+{
+    if(!s_L || Z != 1 || GameMenu || LevelEditor || GameOutro) return;
+    int plrIdx = 1;
+    for(int i = 1; i <= numPlayers; ++i)
+    {
+        if(&Player[i] == &p) { plrIdx = i; break; }
+    }
+    int slot = (plrIdx < MAX_PLR_SLOTS) ? plrIdx : 0;
+    if(s_drewPowerupThisFrame[slot]) return;
+    s_drewPowerupThisFrame[slot] = true;
+
+    s_inPreDrawPlayer = true;
+    lua_getglobal(s_L, "_XTechPowerupsDrawForPlayer");
+    if(lua_isfunction(s_L, -1))
+    {
+        lua_pushinteger(s_L, plrIdx);
+        if(lua_pcall(s_L, 1, 0, 0) != 0)
+            reportError(s_L, "preDrawPowerup");
+    }
+    else
+        lua_pop(s_L, 1);
+    s_inPreDrawPlayer = false;
+}
+
+bool onPlayerLavaHarm(int plrIdx)
+{
+    if(!s_L || plrIdx < 1 || plrIdx > numPlayers) return false;
+    bool cancelled = false;
+    lua_getglobal(s_L, "_XTechGlobalEvents");
+    if(lua_istable(s_L, -1))
+    {
+        lua_getfield(s_L, -1, "onPlayerHarm");
+        if(lua_istable(s_L, -1))
+        {
+            int len = (int)lua_objlen(s_L, -1);
+            for(int i = 1; i <= len; ++i)
+            {
+                lua_rawgeti(s_L, -1, i);
+                if(lua_isfunction(s_L, -1))
+                {
+                    lua_newtable(s_L);
+                    lua_pushboolean(s_L, 0); lua_setfield(s_L, -2, "cancelled");
+                    lua_pushvalue(s_L, -1);
+                    lua_insert(s_L, -3);
+                    pushPlayer(s_L, plrIdx);
+                    if(lua_pcall(s_L, 2, 0, 0) != 0)
+                    {
+                        reportError(s_L, "onPlayerLavaHarm");
+                        lua_pop(s_L, 1);
+                    }
+                    else
+                    {
+                        lua_getfield(s_L, -1, "cancelled");
+                        if(lua_toboolean(s_L, -1)) cancelled = true;
+                        lua_pop(s_L, 2);
+                    }
+                }
+                else lua_pop(s_L, 1);
+            }
+        }
+        lua_pop(s_L, 1);
+    }
+    lua_pop(s_L, 1);
+    return cancelled;
+}
+
+bool isBlockCustomInvisible(int blockIdx)
+{
+    return (blockIdx >= 1 && blockIdx <= maxBlocks && s_blockLogicalId[blockIdx] > maxBlockType);
 }
 
 bool onPlayerHurt(int plrIdx)

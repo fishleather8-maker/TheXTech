@@ -2341,6 +2341,9 @@ void UpdateGraphicsScreen(Screen_t& screen)
 
                 g_stats.renderedBlocks++;
 
+                #ifdef THEXTECH_ENABLE_LUAU
+                if(!LuaEngine::isBlockCustomInvisible((int)(&b - &Block[0])))
+                #endif
                 XRender::renderSizableBlock(bLeftOnscreen, bTopOnscreen, s_round2int(b.Location.Width), s_round2int(b.Location.Height), GFXBlockBMP[b.Type]);
             }
         }

@@ -1199,6 +1199,10 @@ void PlayerDeathEffect(int A)
 
 void PlayerDead(int A)
 {
+#ifdef THEXTECH_ENABLE_LUAU
+    if(!Player[A].Dead && Player[A].TimeToLive == 0 && LuaEngine::onPlayerLavaHarm(A))
+        return;
+#endif
     Controls::Rumble(A, 400, 0.8f);
 
     g_curLevelMedals.on_any_death();

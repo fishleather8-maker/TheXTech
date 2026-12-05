@@ -23,6 +23,9 @@ namespace LuaEngine
     void onKillNPC(int npcIdx, int reason);
     void onNpcSwapped(int dstIdx, int srcIdx);
     bool onPlayerHurt(int plrIdx);
+    void onPreDrawPlayer(Player_t& p, int Z);
+    bool onPlayerLavaHarm(int plrIdx);
+    bool isBlockCustomInvisible(int blockIdx);
     bool onDrawPlayer(Player_t& p, int Z, int sX, int sY, XTColor color);
     StdPicture* getCustomPlayerTexture(Player_t& p);
     void adjustCustomPlayerOffset(Player_t& p, int& offX, int& offY);
