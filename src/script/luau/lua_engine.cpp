@@ -3098,6 +3098,11 @@ v_mt = {
         return a.x * b.x + a.y * b.y
     end,
     __unm = function(a) return vector.v2(-a.x, -a.y) end,
+    __div = function(a, b)
+        if type(b) == "number" then return vector.v2((a.x or 0) / b, (a.y or 0) / b) end
+        if type(a) == "number" then return vector.v2(a / (b.x or 1), a / (b.y or 1)) end
+        return vector.v2((a.x or 0) / (b.x or 1), (a.y or 0) / (b.y or 1))
+    end,
     __index = function(t, k)
         if k == 1 or k == "1" then return t.x end
         if k == 2 or k == "2" then return t.y end
@@ -3400,6 +3405,9 @@ function cp.addPowerup(name, libPath, items)
                 end
                 local isSmoke = (lib.forcedStateType == 2)
                 local snd = (type(lib.collectSounds) == "table" and lib.collectSounds.upgrade) or (type(lib.apSounds) == "table" and lib.apSounds.upgrade) or (isSmoke and 34 or 6)
+                if type(snd) == "table" and (snd._customSfxId or 0) == 0 and (snd.id or 0) <= 0 then
+                    snd = isSmoke and 34 or 6
+                end
                 SFX.play(snd)
                 Player.playTransform(p.idx, lib.basePowerup or 2, v.id, isSmoke, false)
                 v:kill(9)
