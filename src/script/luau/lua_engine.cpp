@@ -507,6 +507,8 @@ static int mapLogicalBlockTypeToVanilla(int id)
     if(id >= 1 && id <= maxBlockType) return id;
     if(id == 1378 || id == 1382) return 299;
     if(id == 1379 || id == 1383) return 300;
+    if(id == 1380 || id == 1384) return 309;
+    if(id == 1381 || id == 1385) return 310;
     return 1;
 }
 
@@ -2766,6 +2768,36 @@ static void registerAPI(lua_State* L)
     }
     lua_setglobal(L, "_XTechLavaSet");
 
+    lua_newtable(L);
+    for(int id = 1; id <= maxBlockType; ++id)
+    {
+        if(BlockSlope[id] != 0) { lua_pushinteger(L, BlockSlope[id]); lua_rawseti(L, -2, id); }
+    }
+    lua_pushinteger(L, -1); lua_rawseti(L, -2, 1378);
+    lua_pushinteger(L,  1); lua_rawseti(L, -2, 1379);
+    lua_pushinteger(L, -1); lua_rawseti(L, -2, 1382);
+    lua_pushinteger(L,  1); lua_rawseti(L, -2, 1383);
+    lua_setglobal(L, "_XTechFloorSlope");
+
+    lua_newtable(L);
+    for(int id = 1; id <= maxBlockType; ++id)
+    {
+        if(BlockSlope2[id] != 0) { lua_pushinteger(L, BlockSlope2[id]); lua_rawseti(L, -2, id); }
+    }
+    lua_pushinteger(L,  1); lua_rawseti(L, -2, 1380);
+    lua_pushinteger(L, -1); lua_rawseti(L, -2, 1381);
+    lua_pushinteger(L,  1); lua_rawseti(L, -2, 1384);
+    lua_pushinteger(L, -1); lua_rawseti(L, -2, 1385);
+    lua_setglobal(L, "_XTechCeilSlope");
+
+    lua_newtable(L);
+    for(int id = 1; id <= maxBlockType; ++id)
+    {
+        if(BlockSlope[id] != 0 || BlockSlope2[id] != 0) { lua_pushboolean(L, 1); lua_rawseti(L, -2, id); }
+    }
+    for(int id = 1378; id <= 1385; ++id) { lua_pushboolean(L, 1); lua_rawseti(L, -2, id); }
+    lua_setglobal(L, "_XTechSlopeSet");
+
     lua_pushcfunction(L, l_require, "require");
     lua_setglobal(L, "require");
 
@@ -3006,7 +3038,8 @@ setmetatable(Graphics.sprites, {
     __index = function(t, k)
         local sub = setmetatable({}, {
             __index = function(st, sk)
-                local entry = { img = { id = 0, width = 32, height = 32, w = 32, h = 32 }, width = 32, height = 32 }
+                local w = (k == "block" and type(sk) == "number" and sk >= 1382 and sk <= 1385) and 64 or 32
+                local entry = { img = { id = 0, width = w, height = 32, w = w, h = 32 }, width = w, height = 32 }
                 rawset(st, sk, entry)
                 return entry
             end
@@ -3057,8 +3090,8 @@ Block.config = setmetatable({}, {
         if not _blkCfgStore[id] then
             local smash = (id == 4 or id == 60 or id == 90 or id == 186 or id == 188 or id == 226 or id == 293 or id == 457 or id == 526 or id == 668 or id == 669 or id == 721) and 3 or 0
             local bump = (id == 5 or id == 8 or id == 88 or id == 193)
-            local fslope = (id >= 299 and id <= 335) and 1 or 0
-            local cslope = (id >= 336 and id <= 370) and 1 or 0
+            local fslope = (_XTechFloorSlope and _XTechFloorSlope[id]) or 0
+            local cslope = (_XTechCeilSlope and _XTechCeilSlope[id]) or 0
             _blkCfgStore[id] = { bumpable = bump, smashable = smash, floorslope = fslope, ceilingslope = cslope, playerfilter = 0 }
         end
         return _blkCfgStore[id]
@@ -3309,7 +3342,7 @@ Block.HURT = setmetatable({}, _listMT)
 Block.MEGA_SMASH = setmetatable({4, 60, 90, 186, 188, 226, 293, 457, 526, 668, 669, 721}, _listMT)
 Block.SEMISOLID = setmetatable({}, _listMT)
 Block.SOLID_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 end })
-Block.SLOPE_MAP = table.map{299,300,301,302,303,304,305,306,307,308,309,310,311,312,313,314,315,316,317,318,319,320,321,322,323,324,325,326,327,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358,359,360,361,362,363,364,365,366,367,368,369,370}
+Block.SLOPE_MAP = _XTechSlopeSet or table.map{299,300,301,302,305,306,307,308,309,310,311,312,313,314,315,316,317,318,319,321,324,325,326,327,328,329,332,333,334,335,340,341,342,343,357,358,359,360,361,362,363,364,365,366,367,368,472,474,476,479,480,482,485,486,1378,1379,1380,1381,1382,1383,1384,1385}
 Block.MEGA_SMASH_MAP = table.map{4, 60, 90, 186, 188, 226, 293, 457, 526, 668, 669, 721}
 -- Helper to prevent destroying non-smashable solid ground
 function Block.isSmashable(id)
