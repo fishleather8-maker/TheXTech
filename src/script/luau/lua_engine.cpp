@@ -892,7 +892,7 @@ static int l_npc_harm(lua_State* L)
     NpcHandle* u = (NpcHandle*)luaL_checkudata(L, 1, "XTechNPC");
     int rIdx = resolveNpcIdx(u);
     int reason = (lua_gettop(L) >= 2 && !lua_isnil(L, 2)) ? (int)lua_tointeger(L, 2) : 3;
-    int culprit = (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) ? (int)lua_tointeger(L, 3) : 1;
+    int culprit = (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) ? (int)lua_tointeger(L, 3) : 0;
     if(rIdx >= 1 && rIdx <= numNPCs)
         NPCHit(rIdx, reason, culprit);
     return 0;
@@ -2440,6 +2440,17 @@ static void registerAPI(lua_State* L)
     lua_pushinteger(L, (int)PLR_STATE_POLAR); lua_setglobal(L, "XTECH_STATE_POLAR");
     lua_pushinteger(L, (int)PLR_STATE_CYCLONE); lua_setglobal(L, "XTECH_STATE_CYCLONE");
     lua_pushinteger(L, (int)PLR_STATE_SHELL); lua_setglobal(L, "XTECH_STATE_SHELL");
+    lua_newtable(L);
+    for(int id = 1; id <= maxNPCType; ++id)
+    {
+        if(NPCTraits[id].IsABonus || NPCTraits[id].IsACoin || NPCTraits[id].IsAVine || NPCTraits[id].WontHurt)
+        {
+            lua_pushboolean(L, 1);
+            lua_rawseti(L, -2, id);
+        }
+    }
+    lua_setglobal(L, "_XTechNonHittableSet");
+
     lua_pushcfunction(L, l_require, "require");
     lua_setglobal(L, "require");
 
@@ -2709,24 +2720,29 @@ end
 
 local _npcCfgFn = NPC.config
 local _npcCfgStore = {}
+local _npcBoolKeys = {
+    iscoin=true, isbonus=true, powerup=true, nofireball=true, noiceball=true,
+    jumphurt=true, nohurt=true, wonthurt=true, friendly=true, isinteractable=true,
+    dontmove=true, nogravity=true, noblockcollision=true, luahandlesspeed=true
+}
+local function _newNpcCfg(id)
+    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=8}, {
+        __index = function(_, k)
+            if type(k) == "string" and _npcBoolKeys[string.lower(k)] then return false end
+            return 0
+        end
+    })
+end
 NPC.config = setmetatable({}, {
     __call = function(_, id, tbl)
         if id and type(tbl) == "table" then
-            if not _npcCfgStore[id] then
-                _npcCfgStore[id] = setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=8}, {
-                    __index = function() return 0 end
-                })
-            end
+            if not _npcCfgStore[id] then _npcCfgStore[id] = _newNpcCfg(id) end
             for k, v in pairs(tbl) do _npcCfgStore[id][k] = v end
             _npcCfgFn(id, tbl)
         end
     end,
     __index = function(_, id)
-        if not _npcCfgStore[id] then
-            _npcCfgStore[id] = setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=8}, {
-                __index = function() return 0 end
-            })
-        end
+        if not _npcCfgStore[id] then _npcCfgStore[id] = _newNpcCfg(id) end
         return _npcCfgStore[id]
     end
 })
@@ -2752,12 +2768,11 @@ end
 NPC.HITTABLE = {}
 for id = 1, 1000 do
     local c = NPC.config[id]
-    if id ~= 10 and id ~= 33 and id ~= 88 and id ~= 138 and id ~= 152 and id ~= 251 and id ~= 252 and id ~= 253 and id ~= 258 and id ~= 274 and id ~= 310
-       and not (c and (c.isbonus or c.powerup or c.iscoin)) then
+    if not _XTechNonHittableSet[id] and not (c and (c.isbonus == true or c.powerup == true or c.iscoin == true)) then
         table.insert(NPC.HITTABLE, id)
     end
 end
-NPC.HITTABLE_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 end })
+NPC.HITTABLE_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 and not _XTechNonHittableSet[id] end })
 
 local _SpriteMT = {}
 _SpriteMT.__index = _SpriteMT
@@ -3059,9 +3074,8 @@ function colliders.getColliding(args)
         local ok = (obj ~= args.a)
         if ok and isNpcIdList and not args.filter then
             local cfg = NPC.config[obj.id]
-            if obj.friendly or obj.isHidden or (cfg and (cfg.isbonus or cfg.powerup or cfg.iscoin))
-               or obj.id == 10 or obj.id == 33 or obj.id == 88 or obj.id == 138 or obj.id == 152
-               or obj.id == 251 or obj.id == 252 or obj.id == 253 or obj.id == 258 or obj.id == 274 or obj.id == 310 then
+            if obj.friendly or obj.isHidden or _XTechNonHittableSet[obj.id]
+               or (cfg and (cfg.isbonus == true or cfg.powerup == true or cfg.iscoin == true)) then
                 ok = false
             end
         end
