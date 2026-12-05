@@ -25,6 +25,7 @@ namespace LuaEngine
     bool onPlayerHurt(int plrIdx);
     void onPreDrawPlayer(Player_t& p, int Z);
     bool onPlayerLavaHarm(int plrIdx);
+    bool isWeakLava();
     bool isBlockCustomInvisible(int blockIdx);
     bool onDrawPlayer(Player_t& p, int Z, int sX, int sY, XTColor color);
     StdPicture* getCustomPlayerTexture(Player_t& p);

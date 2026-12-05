@@ -36,6 +36,9 @@
 #include "phys_env.h"
 
 #include "main/trees.h"
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 
 void PlayerBlockLogic(int A, int& floorBlock, bool& movingBlock, bool& DontResetGrabTime, tempf_t cursed_value_C, const int oldStandingOnNpc)
 {
@@ -450,9 +453,14 @@ void PlayerBlockLogic(int A, int& floorBlock, bool& movingBlock, bool& DontReset
                                 bool lava_roller = (Player[A].Rolling && Player[A].Character == 5 && Player[A].State == PLR_STATE_SHELL);
                                 hot_boot |= lava_roller;
 
+#ifdef THEXTECH_ENABLE_LUAU
+                                bool weak_lava = LuaEngine::isWeakLava();
+#else
+                                bool weak_lava = false;
+#endif
                                 // this is a fix to help the player deal with lava blocks a bit easier
                                 // it moves the blocks hitbox down a few pixels
-                                if(BlockSlope[Block[B].Type] == 0 && !hot_boot)
+                                if(BlockSlope[Block[B].Type] == 0 && !hot_boot && !weak_lava)
                                 {
                                     if(Player[A].Location.Y + Player[A].Location.Height < Block[B].Location.Y + 6)
                                         HitSpot = 0;
@@ -464,12 +472,18 @@ void PlayerBlockLogic(int A, int& floorBlock, bool& movingBlock, bool& DontReset
                                     if(!hot_boot)
                                     {
                                         PlayerDead(A);
-                                        break;
+                                        if(Player[A].Dead || Player[A].TimeToLive > 0)
+                                            break;
+                                        if(!weak_lava)
+                                            HitSpot = 0;
                                     }
                                     else if(HitSpot != 1 && BlockSlope[Block[B].Type] == 0 && !lava_roller)
                                     {
                                         PlayerDead(A);
-                                        break;
+                                        if(Player[A].Dead || Player[A].TimeToLive > 0)
+                                            break;
+                                        if(!weak_lava)
+                                            HitSpot = 0;
                                     }
                                     else
                                     {

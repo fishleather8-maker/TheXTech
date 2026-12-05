@@ -1441,6 +1441,7 @@ static int l_Block_spawn(lua_State* L)
     Block[idx].Location.Height = dToNum(32.0);
     Block[idx].Layer = 0;
     Block[idx].Hidden = false;
+    if(BlocksSorted) BlocksSorted = false;
     syncLayersTrees_Block(idx);
     lua_getfield(L, LUA_REGISTRYINDEX, "_XTechBlkData");
     if(lua_istable(L, -1)) { lua_pushnil(L); lua_rawseti(L, -2, idx); }
@@ -4695,6 +4696,11 @@ void onPreDrawPlayer(Player_t& p, int Z)
     else
         lua_pop(s_L, 1);
     s_inPreDrawPlayer = false;
+}
+
+bool isWeakLava()
+{
+    return s_weakLava;
 }
 
 bool onPlayerLavaHarm(int plrIdx)
