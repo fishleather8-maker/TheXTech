@@ -268,15 +268,19 @@ static std::string resolveFileAny(const std::string& relPath, bool checkGlobalAs
         std::string sub = relPath.substr(0, slash + 1);
         std::string fn = relPath.substr(slash + 1);
         auto addSlash = [](std::string b) { if(!b.empty() && b.back() != '/') b += '/'; return b; };
-        DirListCI d;
+        static std::unordered_map<std::string, std::unique_ptr<DirListCI>> s_localSubDirCache;
+        auto getSubDir = [&](const std::string& dp) -> DirListCI& {
+            if(s_localSubDirCache.size() > 256) s_localSubDirCache.clear();
+            auto& ptr = s_localSubDirCache[dp];
+            if(!ptr) { ptr = std::make_unique<DirListCI>(); ptr->setCurDir(dp); }
+            return *ptr;
+        };
         if(!g_dirCustom.getCurDir().empty()) {
-            d.setCurDir(addSlash(g_dirCustom.getCurDir()) + sub);
-            std::string p = d.resolveFileCaseExistsAbs(fn);
+            std::string p = getSubDir(addSlash(g_dirCustom.getCurDir()) + sub).resolveFileCaseExistsAbs(fn);
             if(!p.empty()) return p;
         }
         if(!g_dirEpisode.getCurDir().empty()) {
-            d.setCurDir(addSlash(g_dirEpisode.getCurDir()) + sub);
-            std::string p = d.resolveFileCaseExistsAbs(fn);
+            std::string p = getSubDir(addSlash(g_dirEpisode.getCurDir()) + sub).resolveFileCaseExistsAbs(fn);
             if(!p.empty()) return p;
         }
     }
@@ -312,17 +316,24 @@ static std::string resolveFileAny(const std::string& relPath, bool checkGlobalAs
     return "";
 }
 
+static std::unordered_map<std::string, std::string> s_luauBytecodeCache;
+
 static bool compileAndPushChunk(lua_State* L, const std::string& path, const char* chunkName)
 {
-    Files::Data d = Files::load_file(path);
-    if(d.empty())
-        return false;
-    size_t bcSize = 0;
-    char* bc = luau_compile(d.c_str(), d.size(), nullptr, &bcSize);
-    if(!bc)
-        return false;
-    int res = luau_load(L, chunkName, bc, bcSize, 0);
-    free(bc);
+    auto it = s_luauBytecodeCache.find(path);
+    if(it == s_luauBytecodeCache.end())
+    {
+        Files::Data d = Files::load_file(path);
+        if(d.empty())
+            return false;
+        size_t bcSize = 0;
+        char* bc = luau_compile(d.c_str(), d.size(), nullptr, &bcSize);
+        if(!bc)
+            return false;
+        it = s_luauBytecodeCache.emplace(path, std::string(bc, bcSize)).first;
+        free(bc);
+    }
+    int res = luau_load(L, chunkName, it->second.data(), it->second.size(), 0);
     if(res != 0)
     {
         reportError(L, chunkName);
@@ -1966,6 +1977,18 @@ static int l_Graphics_loadImage(lua_State* L)
     if(p.empty())
         p = resolveFileAny(std::string("graphics/") + name, true);
     if(p.empty())
+        p = resolveFileAny(std::string("graphics/npc/") + name, true);
+    if(p.empty())
+    {
+        std::string alt = name;
+        if(alt.size() > 4 && alt.compare(alt.size() - 4, 4, ".png") == 0)
+        {
+            alt.replace(alt.size() - 4, 4, ".gif");
+            p = resolveFileAny(alt, true);
+            if(p.empty()) p = resolveFileAny(std::string("graphics/npc/") + alt, true);
+        }
+    }
+    if(p.empty())
     {
         pLogWarning("[Lua] Image not found: %s", name);
         lua_pushinteger(L, 0);
@@ -2049,7 +2072,7 @@ static int l_Graphics_drawImageToSceneWP(lua_State* L)
     int dx = num_t::floor(vScreen[1].CameraAddX() + dToNum(x));
     int dy = num_t::floor(vScreen[1].CameraAddY() + dToNum(y));
     uint8_t a = (uint8_t)std::max(0, std::min(255, (int)(alpha * 255.0)));
-    XRender::renderTextureBasic(dx, dy, w, h, pic, sx, sy, XTColor(255, 255, 255, a));
+    XRender::renderTextureScaleEx(dx, dy, w, h, pic, sx, sy, w, h, 0, nullptr, X_FLIP_NONE, XTColor(255, 255, 255, a));
     return 0;
 }
 
@@ -4075,16 +4098,50 @@ _XTechBuiltinMods = mods
     lua_pop(L, 2); // _XTechBuiltinMods, _XTechLoaded
 }
 
+static bool s_globalNpcScanned = false;
+static std::string s_globalNpcAppPath;
+static std::unordered_map<int, std::string> s_globalNpcIni, s_globalNpcScript;
+static void ensureGlobalNpcCache()
+{
+    if(s_globalNpcScanned && s_globalNpcAppPath == AppPath) return;
+    s_globalNpcScanned = true;
+    s_globalNpcAppPath = AppPath;
+    s_globalNpcIni.clear(); s_globalNpcScript.clear();
+    ensureGlobalDirsCached();
+    for(int id = firstCustomNPCType; id <= maxNPCType; ++id)
+    {
+        std::string iniN = fmt::sprintf_ne("npc-%d.ini", id);
+        std::string luauN = fmt::sprintf_ne("npc-%d.luau", id);
+        std::string luaN = fmt::sprintf_ne("npc-%d.lua", id);
+        for(const auto& d : s_globalDirs)
+        {
+            if(s_globalNpcIni.find(id) == s_globalNpcIni.end())
+            {
+                std::string fp = d->resolveFileCaseExistsAbs(iniN);
+                if(!fp.empty()) s_globalNpcIni[id] = fp;
+            }
+            if(s_globalNpcScript.find(id) == s_globalNpcScript.end())
+            {
+                std::string fp = d->resolveFileCaseExistsAbs(luauN);
+                if(fp.empty()) fp = d->resolveFileCaseExistsAbs(luaN);
+                if(!fp.empty()) s_globalNpcScript[id] = fp;
+            }
+        }
+    }
+}
+
 static bool loadNpcScript(lua_State* L, int id)
 {
-    // Load optional npc-XXX.ini first
-    std::string iniP = resolveFileAny(fmt::sprintf_ne("npc-%d.ini", id), true);
+    ensureGlobalNpcCache();
+    std::string iniP = resolveFileAny(fmt::sprintf_ne("npc-%d.ini", id), false);
+    if(iniP.empty()) { auto it = s_globalNpcIni.find(id); if(it != s_globalNpcIni.end()) iniP = it->second; }
     if(!iniP.empty())
         parseNpcIniFile(id, iniP);
 
-    std::string p = resolveFileAny(fmt::sprintf_ne("npc-%d.luau", id), true);
+    std::string p = resolveFileAny(fmt::sprintf_ne("npc-%d.luau", id), false);
     if(p.empty())
-        p = resolveFileAny(fmt::sprintf_ne("npc-%d.lua", id), true);
+        p = resolveFileAny(fmt::sprintf_ne("npc-%d.lua", id), false);
+    if(p.empty()) { auto it = s_globalNpcScript.find(id); if(it != s_globalNpcScript.end()) p = it->second; }
     if(p.empty())
         return false;
 
