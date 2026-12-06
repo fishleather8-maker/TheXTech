@@ -2411,7 +2411,7 @@ static int l_Effect_spawn(lua_State* L)
         std::string pngPath = resolveFileAny("effect-" + std::to_string(id) + ".png", true);
         if(!pngPath.empty())
         {
-            int frames = 1, framespeed = 4;
+            int frames = 1, framespeed = 4, xOff = 0, yOff = 0;
             std::string txtPath = resolveFileAny("effect-" + std::to_string(id) + ".txt", true);
             if(!txtPath.empty())
             {
@@ -2423,6 +2423,8 @@ static int l_Effect_spawn(lua_State* L)
                         int val = 0;
                         if(std::sscanf(line, " frames = %d", &val) == 1 && val >= 1) frames = val;
                         else if(std::sscanf(line, " framespeed = %d", &val) == 1 && val >= 1) framespeed = val;
+                        else if(std::sscanf(line, " xOffset = %d", &val) == 1) xOff = val;
+                        else if(std::sscanf(line, " yOffset = %d", &val) == 1) yOff = val;
                     }
                     std::fclose(fp);
                 }
@@ -2430,7 +2432,7 @@ static int l_Effect_spawn(lua_State* L)
             lua_getglobal(L, "_XTechSpawnCustomEffect");
             if(lua_isfunction(L, -1))
             {
-                lua_pushinteger(L, id); lua_pushnumber(L, x); lua_pushnumber(L, y);
+                lua_pushinteger(L, id); lua_pushnumber(L, x + xOff); lua_pushnumber(L, y + yOff);
                 lua_pushinteger(L, frames); lua_pushinteger(L, framespeed); lua_pushboolean(L, centered ? 1 : 0);
                 if(lua_pcall(L, 6, 0, 0) != 0) lua_pop(L, 1);
                 lua_newtable(L);
@@ -3115,6 +3117,24 @@ function _XTechTickRoutines()
 end
 
 Animation = { spawn = Effect.spawn }
+_XTechExplosions = {}
+Explosion = {}
+function Explosion.register(id, radius, effect, sfx, hurtPlayer)
+    _XTechExplosions[id] = { radius = radius or 64, effect = effect or 69, sfx = (sfx ~= nil) and sfx or 22, hurtPlayer = (hurtPlayer == true) }
+end
+function Explosion.spawn(x, y, id)
+    local cfg = _XTechExplosions[id] or { radius = 64, effect = 69, sfx = 22, hurtPlayer = false }
+    if cfg.sfx and cfg.sfx ~= 0 then SFX.play(cfg.sfx) end
+    if cfg.effect and cfg.effect ~= 0 then Effect.spawn(cfg.effect, x, y) end
+    local r = cfg.radius or 64
+    local r2 = r * r
+    for _, n in ipairs(NPC.getIntersecting(x - r, y - r, x + r, y + r)) do
+        if n and n.isValid and not n.isHidden and not n.friendly and not n.isGenerator and n:mem(0x12A, FIELD_WORD) > 0 and n:mem(0x138, FIELD_WORD) == 0 and n:mem(0x122, FIELD_WORD) == 0 and not NPC.POWERUP_MAP[n.id] and not NPC.config[n.id].iscoin and NPC.HITTABLE_MAP[n.id] then
+            local cx, cy = n.x + n.width * 0.5, n.y + n.height * 0.5
+            if ((cx - x) * (cx - x) + (cy - y) * (cy - y)) <= r2 then n:harm(HARM_TYPE_NPC) end
+        end
+    end
+end
 -- SFX.open & SFX.create bound in C++ for real OGG/WAV playback
 
 Graphics.draw = function() end
