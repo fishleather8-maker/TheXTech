@@ -3125,6 +3125,7 @@ Audio = {
     SfxPlayObj = function(o) SFX.play(o) end,
     SfxOpen = function(path) return SFX.open(path) end
 }
+playSFX = Audio.playSFX
 
 local _routines = {}
 Routine = {
@@ -3909,16 +3910,23 @@ function cp.setPowerup(name, p, silent)
     end
     p.customPowerupTex = tex
 
-    local iniId = 0
-    if type(lib.iniFiles) == "table" then
-        iniId = lib.iniFiles[p.character] or lib.iniFiles[1] or 0
-    end
-    p.customPowerupIni = (type(iniId) == "number") and iniId or 0
+    p.customPowerupIni = cp._resolveIni(lib, p.character)
 
     _cpEnabledFor[p.idx] = name
     if type(lib.onEnable) == "function" then
         lib.onEnable(p, silent)
     end
+end
+
+function cp._resolveIni(lib, charId)
+    if type(lib.iniFiles) ~= "table" then return 0 end
+    local idx = (lib.iniFiles[charId] ~= nil) and charId or 1
+    local v = lib.iniFiles[idx]
+    if type(v) == "string" then
+        v = (v ~= "") and Graphics.loadPlayerIni(v) or 0
+        lib.iniFiles[idx] = v
+    end
+    return (type(v) == "number") and v or 0
 end
 
 function cp.transformWhenSmall(itemID, smallID)
@@ -4040,8 +4048,7 @@ function _XTechPowerupsTick()
                 p.customPowerupTex = lib.spritesheets[p.character] or lib.spritesheets[1] or 0
             end
             if type(lib.iniFiles) == "table" then
-                local iniId = lib.iniFiles[p.character] or lib.iniFiles[1] or 0
-                p.customPowerupIni = (type(iniId) == "number") and iniId or 0
+                p.customPowerupIni = cp._resolveIni(lib, p.character)
             end
             -- Auto-clean dead/despawned projectiles so throwing NEVER gets stuck!
             if p.data and p.data.boomerangFlower and type(p.data.boomerangFlower.thrownBoomerangs) == "table" then
