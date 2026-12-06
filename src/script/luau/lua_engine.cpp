@@ -1169,6 +1169,7 @@ static int l_npc_index(lua_State* L)
     else if(strcmp(k, "frameCount") == 0) lua_pushinteger(L, (int)n.FrameCount);
     else if(strcmp(k, "active") == 0) lua_pushboolean(L, n.Active);
     else if(strcmp(k, "hidden") == 0 || strcmp(k, "isHidden") == 0) lua_pushboolean(L, n.Hidden);
+    else if(strcmp(k, "isGenerator") == 0) lua_pushboolean(L, n.Generator);
     else if(strcmp(k, "friendly") == 0 || strcmp(k, "inert") == 0) lua_pushboolean(L, n.Inert);
     else if(strcmp(k, "isFriendly") == 0) lua_pushboolean(L, n.Inert);
     else if(strcmp(k, "heldIndex") == 0) lua_pushinteger(L, (int)n.HoldingPlayer);
@@ -1860,7 +1861,7 @@ static int l_NPC_setHarmTypes(lua_State* L)
         else if(ht == 2) cb.canBelowHarm = true;
         else if(ht == 3 || ht == 4) cb.canProjHarm = true;
         else if(ht == 8) cb.canSpinHarm = true;
-        else if(ht == 10 || ht == 5 || ht == 11) cb.canTailHarm = true;
+        else if(ht == 7 || ht == 10 || ht == 5 || ht == 11) cb.canTailHarm = true;
     }
     return 0;
 }
@@ -2023,6 +2024,32 @@ static int l_Graphics_drawImage(lua_State* L)
 static int l_Graphics_drawImageToScene(lua_State* L)
 {
     drawImageCommon(L, true);
+    return 0;
+}
+
+static int l_Graphics_drawImageToSceneWP(lua_State* L)
+{
+    int id = extractImgId(L, 1);
+    if(id < 1 || id > (int)s_images.size()) return 0;
+    StdPicture& pic = *s_images[id - 1];
+    if(!pic.inited) return 0;
+    int top = lua_gettop(L);
+    double x = luaL_checknumber(L, 2), y = luaL_checknumber(L, 3);
+    int sx = 0, sy = 0, w = pic.w, h = pic.h;
+    double alpha = 1.0;
+    if(top == 5) alpha = lua_isnumber(L, 4) ? lua_tonumber(L, 4) : 1.0;
+    else if(top >= 6)
+    {
+        sx = !lua_isnil(L, 4) ? (int)lua_tonumber(L, 4) : 0;
+        sy = !lua_isnil(L, 5) ? (int)lua_tonumber(L, 5) : 0;
+        w  = !lua_isnil(L, 6) ? (int)lua_tonumber(L, 6) : pic.w;
+        h  = (top >= 7 && !lua_isnil(L, 7)) ? (int)lua_tonumber(L, 7) : pic.h;
+        if(top >= 9 && lua_isnumber(L, 8)) alpha = lua_tonumber(L, 8);
+    }
+    int dx = num_t::floor(vScreen[1].CameraAddX() + dToNum(x));
+    int dy = num_t::floor(vScreen[1].CameraAddY() + dToNum(y));
+    uint8_t a = (uint8_t)std::max(0, std::min(255, (int)(alpha * 255.0)));
+    XRender::renderTextureBasic(dx, dy, w, h, pic, sx, sy, XTColor(255, 255, 255, a));
     return 0;
 }
 
@@ -2351,6 +2378,46 @@ static int l_Effect_spawn(lua_State* L)
         if(lua_isnumber(L, -1)) y = lua_tonumber(L, -1);
         lua_pop(L, 1);
     }
+    bool centered = (lua_isnumber(L, 2) && lua_gettop(L) >= 4 && lua_isboolean(L, 4) && lua_toboolean(L, 4) != 0);
+    if(id > maxEffectType)
+    {
+        std::string pngPath = resolveFileAny("effect-" + std::to_string(id) + ".png", true);
+        if(!pngPath.empty())
+        {
+            int frames = 1, framespeed = 4;
+            std::string txtPath = resolveFileAny("effect-" + std::to_string(id) + ".txt", true);
+            if(!txtPath.empty())
+            {
+                if(FILE* fp = std::fopen(txtPath.c_str(), "r"))
+                {
+                    char line[256];
+                    while(std::fgets(line, sizeof(line), fp))
+                    {
+                        int val = 0;
+                        if(std::sscanf(line, " frames = %d", &val) == 1 && val >= 1) frames = val;
+                        else if(std::sscanf(line, " framespeed = %d", &val) == 1 && val >= 1) framespeed = val;
+                    }
+                    std::fclose(fp);
+                }
+            }
+            lua_getglobal(L, "_XTechSpawnCustomEffect");
+            if(lua_isfunction(L, -1))
+            {
+                lua_pushinteger(L, id); lua_pushnumber(L, x); lua_pushnumber(L, y);
+                lua_pushinteger(L, frames); lua_pushinteger(L, framespeed); lua_pushboolean(L, centered ? 1 : 0);
+                if(lua_pcall(L, 6, 0, 0) != 0) lua_pop(L, 1);
+                lua_newtable(L);
+                lua_pushnumber(L, x); lua_setfield(L, -2, "x");
+                lua_pushnumber(L, y); lua_setfield(L, -2, "y");
+                lua_pushnumber(L, 16); lua_setfield(L, -2, "width");
+                lua_pushnumber(L, 16); lua_setfield(L, -2, "height");
+                lua_pushnumber(L, 0); lua_setfield(L, -2, "speedX");
+                lua_pushnumber(L, 0); lua_setfield(L, -2, "speedY");
+                return 1;
+            }
+            lua_pop(L, 1);
+        }
+    }
     if(id == 73 && numPlayers >= 1 && Player[1].Character != 5) id = 75;
     int safeId = (id >= 1 && id <= maxEffectType) ? id : 131;
     Location_t loc; loc.X = dToNum(x); loc.Y = dToNum(y);
@@ -2514,6 +2581,7 @@ static int l_require(lua_State* L)
                          modName == "npcManager" || modName == "colliders" ||
                          modName == "routine" || modName == "vector" ||
                          modName == "ext/easing" || modName == "easing" ||
+                         modName == "npcs/AI/starman" ||
                          modName == "playerManager" || modName == "npcs/AI/goalTape");
 
     lua_getfield(L, LUA_REGISTRYINDEX, "_XTechLoaded");
@@ -2719,7 +2787,7 @@ static void registerAPI(lua_State* L)
     regFn(L, "drawImage", l_Graphics_drawImage);
     regFn(L, "drawImageWP", l_Graphics_drawImage);
     regFn(L, "drawImageToScene", l_Graphics_drawImageToScene);
-    regFn(L, "drawImageToSceneWP", l_Graphics_drawImageToScene);
+    regFn(L, "drawImageToSceneWP", l_Graphics_drawImageToSceneWP);
     regFn(L, "drawBox", l_Graphics_drawBox);
     regFn(L, "loadPlayerIni", l_Graphics_loadPlayerIni);
     lua_setglobal(L, "Graphics");
@@ -3125,8 +3193,10 @@ local _npcBoolKeys = {
     jumphurt=true, nohurt=true, wonthurt=true, friendly=true, isinteractable=true,
     dontmove=true, nogravity=true, noblockcollision=true, luahandlesspeed=true
 }
+local _vanillaCoins = {[10]=true,[33]=true,[88]=true,[103]=true,[138]=true,[152]=true,[251]=true,[252]=true,[253]=true,[258]=true,[274]=true}
+local _vanillaPowerups = {[9]=true,[14]=true,[34]=true,[169]=true,[170]=true,[182]=true,[183]=true,[184]=true,[185]=true,[249]=true,[250]=true,[264]=true,[273]=true,[277]=true}
 local function _newNpcCfg(id)
-    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=8}, {
+    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=8,iscoin=_vanillaCoins[id] or false}, {
         __index = function(_, k)
             if type(k) == "string" and _npcBoolKeys[string.lower(k)] then return false end
             return 0
@@ -3165,6 +3235,14 @@ function NPC.iterate(ids)
         if i <= #list then return i, list[i] end
     end
 end
+function NPC.iterateIntersecting(x1, y1, x2, y2)
+    local list = NPC.getIntersecting(x1, y1, x2, y2)
+    local i = 0
+    return function()
+        i = i + 1
+        if i <= #list then return i, list[i] end
+    end
+end
 NPC.HITTABLE = {}
 for id = 1, 1000 do
     local c = NPC.config[id]
@@ -3172,7 +3250,14 @@ for id = 1, 1000 do
         table.insert(NPC.HITTABLE, id)
     end
 end
-NPC.HITTABLE_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 and not _XTechNonHittableSet[id] end })
+NPC.HITTABLE_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 and not _XTechNonHittableSet[id] and not _vanillaCoins[id] end })
+NPC.POWERUP_MAP = setmetatable({}, { __index = function(_, id)
+    if _vanillaPowerups[id] then return true end
+    local c = _npcCfgStore[id]
+    if c and c.powerup == true then return true end
+    if cp and cp._npcToPowerup and cp._npcToPowerup[id] then return true end
+    return false
+end })
 
 local _SpriteMT = {}
 _SpriteMT.__index = _SpriteMT
@@ -3451,7 +3536,8 @@ easing = {
     inCubic = function(t, b, c, d) t = t / d; return c * t * t * t + b end,
     outCubic = function(t, b, c, d) t = t / d - 1; return c * (t * t * t + 1) + b end,
     outSine = function(t, b, c, d) return c * math.sin(t / d * (math.pi / 2)) + b end,
-    inOutSine = function(t, b, c, d) return -c / 2 * (math.cos(math.pi * t / d) - 1) + b end
+    inOutSine = function(t, b, c, d) return -c / 2 * (math.cos(math.pi * t / d) - 1) + b end,
+    outBack = function(t, b, c, d, s) s = s or 1.70158; t = t / d - 1; return c * (t * t * ((s + 1) * t + s) + 1) + b end
 }
 setmetatable(easing, { __index = function() return easing.linear end })
 
@@ -3462,9 +3548,43 @@ function npcManager.setNpcSettings(t)
     end
     return t
 end
+local _XTechNpcDeathEffects = {}
+_XTechCustomEffects = _XTechCustomEffects or {}
+local _customEffImgCache = {}
+function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered)
+    local img = _customEffImgCache[id]
+    if not img then
+        img = Graphics.loadImageResolved("effect-" .. tostring(id) .. ".png")
+        if type(img) ~= "table" or (img.id or 0) == 0 then return end
+        _customEffImgCache[id] = img
+    end
+    frames = math.max(1, frames or 1)
+    framespeed = math.max(1, framespeed or 4)
+    local fw = img.width or 32
+    local fh = math.floor((img.height or 32) / frames)
+    table.insert(_XTechCustomEffects, { img = img, x = centered and (x - fw * 0.5) or x, y = centered and (y - fh * 0.5) or y, fw = fw, fh = fh, frames = frames, framespeed = framespeed, frame = 0, timer = 0 })
+end
+function _XTechTickCustomEffects()
+    for i = #_XTechCustomEffects, 1, -1 do
+        local e = _XTechCustomEffects[i]
+        e.timer = e.timer + 1
+        if e.timer >= e.framespeed then
+            e.timer = 0; e.frame = e.frame + 1
+            if e.frame >= e.frames then table.remove(_XTechCustomEffects, i) end
+        end
+    end
+end
+function _XTechDrawCustomEffects()
+    for _, e in ipairs(_XTechCustomEffects) do
+        Graphics.drawBox{ texture = e.img, x = e.x, y = e.y, sourceX = 0, sourceY = e.frame * e.fh, sourceWidth = e.fw, sourceHeight = e.fh, width = e.fw, height = e.fh, sceneCoords = true, priority = -5 }
+    end
+end
 function npcManager.registerHarmTypes(id, harmTypes, effectMap)
     if id and type(harmTypes) == "table" then
         NPC.setHarmTypes(id, harmTypes)
+    end
+    if id and type(effectMap) == "table" then
+        _XTechNpcDeathEffects[id] = effectMap
     end
 end
 function npcManager.registerDefines(id, defs) end
@@ -3753,6 +3873,7 @@ end
 
 function _XTechPowerupsTick()
     if _XTechTickRoutines then _XTechTickRoutines() end
+    if _XTechTickCustomEffects then _XTechTickCustomEffects() end
     for _, p in ipairs(Player.get()) do
         -- Auto-replenish Cloud Flower clouds when landing on ground!
         if p.data and p.data.cloudFlower and type(p.data.cloudFlower.clouds) == "table" then
@@ -3893,6 +4014,8 @@ registerEvent({ fn = _XTechPowerupsStart }, "onStart", "fn")
 registerEvent({ fn = _XTechPowerupsTick }, "onTick", "fn")
 registerEvent({ fn = _XTechPowerupsTickEnd }, "onTickEnd", "fn")
 registerEvent({ fn = _XTechPowerupsDraw }, "onDraw", "fn")
+registerEvent({ fn = _XTechDrawCustomEffects }, "onDraw", "fn")
+registerEvent({ fn = function(v, r) local m = v and v.id > 300 and _XTechNpcDeathEffects[v.id]; if m and m[r] then Effect.spawn(m[r], v.x + v.width * 0.5, v.y + v.height * 0.5, true) end end }, "onPostNPCKill", "fn")
 registerEvent({ fn = _XTechPowerupsHurt }, "onPlayerHurt", "fn")
 
 package = package or { loaded = {} }
@@ -3917,6 +4040,7 @@ local mods = {
         getBaseID = function(c) return c or 1 end
     },
     ["npcs/AI/goalTape"] = { playerInfo = {} },
+    ["npcs/AI/starman"] = { ignore = {} },
     ["blocks/blockutils"] = {
         visible = function(cam, x, y, w, h)
             if not cam then return true end
@@ -4674,14 +4798,16 @@ void onDrawNPC(int npcIdx)
     }
 }
 
-void onKillNPC(int npcIdx, int reason)
+bool onKillNPC(int npcIdx, int reason)
 {
-    if(!s_L || npcIdx < 1 || npcIdx > numNPCs) return;
+    if(!s_L || npcIdx < 1 || npcIdx > numNPCs) return false;
+    lua_newtable(s_L);
+    int evtIdx = lua_gettop(s_L);
     lua_getglobal(s_L, "_XTechDispatchEvent");
     if(lua_isfunction(s_L, -1))
     {
         lua_pushstring(s_L, "onNPCKill");
-        lua_newtable(s_L); // event token
+        lua_pushvalue(s_L, evtIdx);
         pushNPC(s_L, npcIdx);
         lua_pushinteger(s_L, reason);
         lua_pushnil(s_L);
@@ -4692,6 +4818,10 @@ void onKillNPC(int npcIdx, int reason)
     }
     else
         lua_pop(s_L, 1);
+    lua_getfield(s_L, evtIdx, "cancelled");
+    bool cancelled = (lua_toboolean(s_L, -1) != 0);
+    lua_pop(s_L, 2);
+    if(cancelled) return true;
 
     int id = (int)NPC[npcIdx].Type;
     auto it = s_npcCallbacks.find(id);
@@ -4718,6 +4848,7 @@ void onKillNPC(int npcIdx, int reason)
         lua_pop(s_L, 1);
     if(s_npcUid[npcIdx] != 0) s_uidToIdx.erase(s_npcUid[npcIdx]);
     s_npcUid[npcIdx] = 0;
+    return false;
 }
 
 

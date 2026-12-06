@@ -20,7 +20,7 @@ namespace LuaEngine
     void onDrawNPC(int npcIdx);
     bool onTouchNPC(int npcIdx, int plrIdx);
     bool onHarmNPC(int npcIdx, int reason, int culprit);
-    void onKillNPC(int npcIdx, int reason);
+    bool onKillNPC(int npcIdx, int reason);
     void onNpcSwapped(int dstIdx, int srcIdx);
     bool onPlayerHurt(int plrIdx);
     void onPreDrawPlayer(Player_t& p, int Z);

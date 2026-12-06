@@ -72,8 +72,11 @@ static void s_makeSparkles(const NPC_t& npc, int speed_random, int speed_mult)
 bool KillNPC(int A, int B)
 {
 #ifdef THEXTECH_ENABLE_LUAU
-    if(g_gameLoopInterrupt.site == GameLoopInterrupt::None)
-        LuaEngine::onKillNPC(A, B);
+    if(g_gameLoopInterrupt.site == GameLoopInterrupt::None && LuaEngine::onKillNPC(A, B))
+    {
+        NPC[A].Killed = 0;
+        return false;
+    }
 #endif
     // ------+  KILL CODES  +-------
     // B = 1      Jumped on by a player (or kicked)
