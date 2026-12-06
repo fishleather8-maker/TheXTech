@@ -262,7 +262,7 @@ static std::string resolveFileAny(const std::string& relPath, bool checkGlobalAs
     }
 
     // Handle subdirectories (like powerups/file.ini) by splitting and scanning subfolder with DirListCI
-    auto slash = relPath.find('/');
+    auto slash = relPath.find_last_of('/');
     if(slash != std::string::npos)
     {
         std::string sub = relPath.substr(0, slash + 1);
@@ -2560,6 +2560,18 @@ static int l_require(lua_State* L)
 
     if(found.empty())
     {
+        if(modName == "particles")
+        {
+            lua_getglobal(L, "Particles");
+            if(!lua_isnil(L, -1))
+            {
+                lua_pushvalue(L, -1);
+                lua_setfield(L, -3, modName.c_str());
+                lua_remove(L, -2);
+                return 1;
+            }
+            lua_pop(L, 1);
+        }
         const char* dummyCode = "local d = {}; local mt = { __index = function() return d end, __call = function() return 0 end }; return setmetatable(d, mt)";
         size_t mbc = 0;
         char* mbcData = luau_compile(dummyCode, strlen(dummyCode), nullptr, &mbc);
@@ -3524,20 +3536,23 @@ function colliders.collide(a, b)
 end
 function colliders.getColliding(args)
     local out = {}
-    if not args or not args.a then return out end
-    local bx, by, bw, bh = _colBounds(args.a)
+    if not args then return out end
+    local shape = args.a or ((args.b and type(args.b) ~= "number" and args.b.x) and args.b or nil)
+    if not shape then return out end
+    local bx, by, bw, bh = _colBounds(shape)
     if not bx then return out end
     local x1, y1, x2, y2 = bx, by, bx + bw, by + bh
     local list
+    local btype = args.btype or (not args.a and args.atype) or nil
     local isLavaFilter = (args.b == Block.LAVA or args.a == Block.LAVA)
-    if args.btype == colliders.BLOCK or isLavaFilter then
+    if btype == colliders.BLOCK or isLavaFilter then
         list = Block.getIntersecting(x1, y1, x2, y2)
     else
         list = NPC.getIntersecting(x1, y1, x2, y2)
     end
-    local isNpcIdList = (args.btype ~= colliders.BLOCK and type(args.b) == "table" and not args.b.x)
+    local isNpcIdList = (btype ~= colliders.BLOCK and args.a ~= nil and type(args.b) == "table" and not args.b.x)
     for _, obj in ipairs(list) do
-        local ok = (obj ~= args.a)
+        local ok = (obj ~= shape)
         if ok and isLavaFilter and not Block.LAVA_MAP[obj.id] then ok = false end
         if ok and isNpcIdList and not args.filter then
             local cfg = NPC.config[obj.id]
