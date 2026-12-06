@@ -135,6 +135,10 @@ int s_statusTimer = 0;
 
 bool s_savedOrigPhys = false;
 int s_origJumpHeight = 20;
+num_t s_origJumpVelocity = 0_n;
+int s_origNPCJumpHeight = 22;
+int s_origHeadJumpHeight = 22;
+int s_origBlockJumpHeight = 25;
 num_t s_origPlayerGrav = 0_n;
 int s_origRunSpeed = 6;
 int s_origWalkSpeed = 3;
@@ -679,7 +683,8 @@ static int l_plr_mem(lua_State* L)
     case 0x10C: return retVal(0);
     case 0x0A: return retVal(0);
     case 0x34: return retVal(p.Wet);
-    case 0x36: return retVal(p.Wet > 0 ? 1 : 0);
+    case 0x36: if(isSet) p.Wet = (inVal != 0) ? 2 : 0; return retVal(p.Wet > 0 ? 1 : 0);
+    case 0x38: if(isSet) p.WetFrame = (inVal != 0); return retVal(p.WetFrame ? 1 : 0);
     case 0x40: if(isSet) p.FlyCount = (vbint_t)inVal; return retVal(p.FlyCount);
     case 0x54: return retVal(p.Direction);
     case 0x10E: return retVal(p.MountOffsetY);
@@ -689,6 +694,7 @@ static int l_plr_mem(lua_State* L)
     case 0x148: return retVal(plrTouchesWall(p, -1));
     case 0x14A: return retVal(p.Pinched.Top3 > 0 ? 2 : 0);
     case 0x14C: return retVal(plrTouchesWall(p, 1));
+    case 0x14E: return retVal(p.Pinched.Bottom1 > 0 ? 2 : 0);
     case 0x0C: if(isSet) p.Fairy = (inVal != 0); return retVal(p.Fairy ? 1 : 0);
     case 0x26: if(isSet) p.GrabTime = (vbint_t)inVal; return retVal(p.GrabTime);
     case 0x3C: if(isSet) p.Slide = (inVal != 0); return retVal(p.Slide ? 1 : 0);
@@ -815,16 +821,15 @@ static int l_plr_index(lua_State* L)
     }, "setFrame"); return 1; }
     if(strcmp(k, "getCurrentPlayerSetting") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
         PlrHandle* u = (PlrHandle*)luaL_checkudata(LL, 1, "XTechPlayer");
-        lua_newtable(LL);
-        double w = (u->idx >= 1 && u->idx <= numPlayers) ? numToD(Player[u->idx].Location.Width) : 24.0;
-        double h = (u->idx >= 1 && u->idx <= numPlayers) ? numToD(Player[u->idx].Location.Height) : 54.0;
-        lua_pushnumber(LL, w); lua_setfield(LL, -2, "hitboxWidth");
-        lua_pushnumber(LL, h); lua_setfield(LL, -2, "hitboxHeight");
         int c = (u->idx >= 1 && u->idx <= numPlayers) ? (int)Player[u->idx].Character : 1;
         int st = (u->idx >= 1 && u->idx <= numPlayers) ? (int)Player[u->idx].State : 2;
         if(c < 1 || c > 5) c = 1;
         if(st < 1 || st > numStates) st = 2;
-        lua_pushnumber(LL, (double)Physics.PlayerDuckHeight[c][st]); lua_setfield(LL, -2, "hitboxDuckHeight");
+        lua_newtable(LL);
+        lua_pushinteger(LL, c); lua_setfield(LL, -2, "_c");
+        lua_pushinteger(LL, st); lua_setfield(LL, -2, "_s");
+        luaL_getmetatable(LL, "XTechPlayerSettings");
+        lua_setmetatable(LL, -2);
         return 1;
     }, "getCurrentPlayerSetting"); return 1; }
     if(strcmp(k, "isOnGround") == 0) { lua_pushcfunction(L, l_plr_isOnGround, "isOnGround"); return 1; }
@@ -1136,6 +1141,7 @@ static int l_npc_mem(lua_State* L)
     {
     case 0x64: return retVal(n.Generator ? 1 : 0);
     case 0x120: if(isSet) n.TurnAround = (inVal != 0); return retVal(n.TurnAround ? 1 : 0);
+    case 0x124: if(isSet) n.Active = (inVal != 0); return retVal(n.Active ? 1 : 0);
     case 0x26: if(isSet) n.TailCD = (uint8_t)inVal; return retVal(n.TailCD);
     case 0x122: if(isSet) n.Killed = (vbint_t)inVal; return retVal(n.Killed);
     case 0x156: if(isSet) n.Immune = (vbint_t)inVal; return retVal(n.Immune);
@@ -1544,6 +1550,10 @@ static int l_Defines_index(lua_State* L)
 {
     const char* k = luaL_checkstring(L, 2);
     if(strcmp(k, "jumpheight") == 0) lua_pushinteger(L, Physics.PlayerJumpHeight);
+    else if(strcmp(k, "jumpspeed") == 0) lua_pushnumber(L, numToD(Physics.PlayerJumpVelocity));
+    else if(strcmp(k, "jumpheight_bounce") == 0) lua_pushinteger(L, Physics.PlayerNPCJumpHeight);
+    else if(strcmp(k, "jumpheight_player") == 0) lua_pushinteger(L, Physics.PlayerHeadJumpHeight);
+    else if(strcmp(k, "jumpheight_noteblock") == 0) lua_pushinteger(L, Physics.PlayerBlockJumpHeight);
     else if(strcmp(k, "player_grav") == 0) lua_pushnumber(L, numToD(Physics.PlayerGravity));
     else if(strcmp(k, "player_runspeed") == 0) lua_pushnumber(L, (double)Physics.PlayerRunSpeed - 0.25);
     else if(strcmp(k, "player_walkspeed") == 0) lua_pushinteger(L, Physics.PlayerWalkSpeed);
@@ -1566,8 +1576,12 @@ static int l_Defines_newindex(lua_State* L)
     if(strcmp(k, "weak_lava") == 0) s_weakLava = (lua_toboolean(L, 3) != 0);
     else if(strcmp(k, "stophit") == 0 || strcmp(k, "stopHit") == 0) StopHit = (int)lua_tointeger(L, 3);
     else if(strcmp(k, "jumpheight") == 0) Physics.PlayerJumpHeight = (int)lua_tointeger(L, 3);
+    else if(strcmp(k, "jumpspeed") == 0) Physics.PlayerJumpVelocity = dToNum(lua_tonumber(L, 3));
+    else if(strcmp(k, "jumpheight_bounce") == 0) { double v = lua_tonumber(L, 3); Physics.PlayerNPCJumpHeight = (int)(v >= 0.0 ? v + 0.5 : v - 0.5); }
+    else if(strcmp(k, "jumpheight_player") == 0) { double v = lua_tonumber(L, 3); Physics.PlayerHeadJumpHeight = (int)(v >= 0.0 ? v + 0.5 : v - 0.5); }
+    else if(strcmp(k, "jumpheight_noteblock") == 0) { double v = lua_tonumber(L, 3); Physics.PlayerBlockJumpHeight = (int)(v >= 0.0 ? v + 0.5 : v - 0.5); }
     else if(strcmp(k, "player_grav") == 0) Physics.PlayerGravity = dToNum(lua_tonumber(L, 3));
-    else if(strcmp(k, "player_runspeed") == 0) Physics.PlayerRunSpeed = (int)lua_tointeger(L, 3);
+    else if(strcmp(k, "player_runspeed") == 0) { double v = lua_tonumber(L, 3) + 0.25; Physics.PlayerRunSpeed = (int)(v >= 0.0 ? v + 0.5 : v - 0.5); }
     else if(strcmp(k, "player_walkspeed") == 0) Physics.PlayerWalkSpeed = (int)lua_tointeger(L, 3);
     else if(strcmp(k, "gravity") == 0) Physics.PlayerTerminalVelocity = (int)lua_tointeger(L, 3);
     else lua_rawset(L, 1);
@@ -1600,11 +1614,13 @@ static int l_PlayerSettings_newindex(lua_State* L)
     if(st < 1 || st > numStates) st = 2;
     const char* k = luaL_checkstring(L, 2);
     int v = (int)lua_tointeger(L, 3);
-    if(strcmp(k, "hitboxWidth") == 0) Physics.PlayerWidth[c][st] = v;
-    else if(strcmp(k, "hitboxHeight") == 0) Physics.PlayerHeight[c][st] = v;
-    else if(strcmp(k, "hitboxDuckHeight") == 0) Physics.PlayerDuckHeight[c][st] = v;
-    for(int i = 1; i <= numPlayers; ++i)
-        if(Player[i].Character == c && Player[i].State == st) SizeCheck(Player[i]);
+    bool changed = false;
+    if(strcmp(k, "hitboxWidth") == 0 && Physics.PlayerWidth[c][st] != v) { Physics.PlayerWidth[c][st] = v; changed = true; }
+    else if(strcmp(k, "hitboxHeight") == 0 && Physics.PlayerHeight[c][st] != v) { Physics.PlayerHeight[c][st] = v; changed = true; }
+    else if(strcmp(k, "hitboxDuckHeight") == 0 && Physics.PlayerDuckHeight[c][st] != v) { Physics.PlayerDuckHeight[c][st] = v; changed = true; }
+    if(changed)
+        for(int i = 1; i <= numPlayers; ++i)
+            if(Player[i].Character == c && Player[i].State == st) SizeCheck(Player[i]);
     return 0;
 }
 
@@ -2536,6 +2552,63 @@ static int l_Liquid_getIntersecting(lua_State* L)
     return 1;
 }
 
+static int l_Section_index(lua_State* L)
+{
+    lua_getfield(L, 1, "idx");
+    int idx = (int)lua_tointeger(L, -1);
+    lua_pop(L, 1);
+    if(idx < 0 || idx > maxSections) { lua_pushnil(L); return 1; }
+    const char* k = luaL_checkstring(L, 2);
+    if(strcmp(k, "isUnderwater") == 0) lua_pushboolean(L, UnderWater[idx] ? 1 : 0);
+    else if(strcmp(k, "noTurnBack") == 0) lua_pushboolean(L, NoTurnBack[idx] ? 1 : 0);
+    else if(strcmp(k, "boundary") == 0)
+    {
+        lua_newtable(L);
+        lua_pushnumber(L, numToD(level[idx].X)); lua_setfield(L, -2, "left");
+        lua_pushnumber(L, numToD(level[idx].Y)); lua_setfield(L, -2, "top");
+        lua_pushnumber(L, numToD(level[idx].X + level[idx].Width)); lua_setfield(L, -2, "right");
+        lua_pushnumber(L, numToD(level[idx].Y + level[idx].Height)); lua_setfield(L, -2, "bottom");
+    }
+    else lua_pushnil(L);
+    return 1;
+}
+
+static int l_Section_newindex(lua_State* L)
+{
+    lua_getfield(L, 1, "idx");
+    int idx = (int)lua_tointeger(L, -1);
+    lua_pop(L, 1);
+    if(idx < 0 || idx > maxSections) return 0;
+    const char* k = luaL_checkstring(L, 2);
+    if(strcmp(k, "isUnderwater") == 0) UnderWater[idx] = (lua_toboolean(L, 3) != 0);
+    else if(strcmp(k, "noTurnBack") == 0) NoTurnBack[idx] = (lua_toboolean(L, 3) != 0);
+    return 0;
+}
+
+static int pushSectionProxy(lua_State* L, int idx)
+{
+    if(idx < 0) idx = 0;
+    if(idx > maxSections) idx = maxSections;
+    lua_newtable(L);
+    lua_pushinteger(L, idx); lua_setfield(L, -2, "idx");
+    luaL_getmetatable(L, "XTechSection");
+    lua_setmetatable(L, -2);
+    return 1;
+}
+
+static int l_Section_get(lua_State* L)
+{
+    if(lua_gettop(L) >= 1 && lua_isnumber(L, 1))
+        return pushSectionProxy(L, (int)lua_tointeger(L, 1));
+    lua_newtable(L);
+    for(int i = 0; i <= maxSections; ++i)
+    {
+        pushSectionProxy(L, i);
+        lua_rawseti(L, -2, i + 1);
+    }
+    return 1;
+}
+
 static int l_BGO_getIntersecting(lua_State* L)
 {
     double x1 = luaL_checknumber(L, 1), y1 = luaL_checknumber(L, 2);
@@ -2906,6 +2979,28 @@ static void registerAPI(lua_State* L)
     lua_setglobal(L, "Misc");
 
     lua_newtable(L); regFn(L, "getIntersecting", l_Liquid_getIntersecting); lua_setglobal(L, "Liquid");
+    if(luaL_newmetatable(L, "XTechSection"))
+    {
+        regFn(L, "__index", l_Section_index);
+        regFn(L, "__newindex", l_Section_newindex);
+    }
+    lua_pop(L, 1);
+    lua_newtable(L);
+    regFn(L, "get", l_Section_get);
+    lua_newtable(L);
+    lua_pushcfunction(L, [](lua_State* LL) -> int {
+        int idx = lua_isnumber(LL, 2) ? (int)lua_tointeger(LL, 2) : 0;
+        return pushSectionProxy(LL, idx);
+    }, "Section_call");
+    lua_setfield(L, -2, "__call");
+    lua_pushcfunction(L, [](lua_State* LL) -> int {
+        if(lua_isnumber(LL, 2)) return pushSectionProxy(LL, (int)lua_tointeger(LL, 2));
+        lua_rawget(LL, 1);
+        return 1;
+    }, "Section_index");
+    lua_setfield(L, -2, "__index");
+    lua_setmetatable(L, -2);
+    lua_setglobal(L, "Section");
     lua_newtable(L); regFn(L, "getIntersecting", l_BGO_getIntersecting); lua_setglobal(L, "BGO");
     lua_newtable(L); regFn(L, "get", l_Camera_get); lua_newtable(L); regFn(L, "__call", [](lua_State* LL)->int{ return l_Camera_get(LL); }); lua_setmetatable(L, -2); lua_setglobal(L, "Camera");
     lua_newtable(L); lua_newtable(L); regFn(L, "__index", l_camera_index); regFn(L, "__newindex", l_camera_newindex); lua_setmetatable(L, -2); lua_setglobal(L, "camera");
@@ -3136,6 +3231,7 @@ playSFX = Audio.playSFX
 
 local _routines = {}
 Routine = {
+    skip = function() coroutine.yield(1) end,
     run = function(fn)
         if type(fn) ~= "function" then return end
         local co = coroutine.create(fn)
@@ -3329,7 +3425,7 @@ local _npcBoolKeys = {
 local _vanillaCoins = {[10]=true,[33]=true,[88]=true,[103]=true,[138]=true,[152]=true,[251]=true,[252]=true,[253]=true,[258]=true,[274]=true}
 local _vanillaPowerups = {[9]=true,[14]=true,[34]=true,[169]=true,[170]=true,[182]=true,[183]=true,[184]=true,[185]=true,[249]=true,[250]=true,[264]=true,[273]=true,[277]=true}
 local function _newNpcCfg(id)
-    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=8,iscoin=_vanillaCoins[id] or false}, {
+    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=(id == 846) and 1 or 8,iscoin=_vanillaCoins[id] or false}, {
         __index = function(_, k)
             if type(k) == "string" and _npcBoolKeys[string.lower(k)] then return false end
             return 0
@@ -3579,6 +3675,18 @@ Block.HURT = setmetatable({}, _listMT)
 Block.MEGA_SMASH = setmetatable({4, 60, 90, 186, 188, 226, 293, 457, 526, 668, 669, 721}, _listMT)
 Block.SEMISOLID = setmetatable({}, _listMT)
 Block.SOLID_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 end })
+if not table.icontains then
+    function table.icontains(t, v)
+        if type(t) ~= "table" then return false end
+        for _, x in ipairs(t) do if x == v then return true end end
+        if t == Block.SOLID then return Block.SOLID_MAP[v] end
+        return false
+    end
+end
+if KEYS_UP == nil then KEYS_UP = false end
+if KEYS_DOWN == nil then KEYS_DOWN = true end
+if KEYS_PRESSED == nil then KEYS_PRESSED = 1 end
+if KEYS_RELEASED == nil then KEYS_RELEASED = 0 end
 Block.SLOPE_MAP = _XTechSlopeSet or table.map{299,300,301,302,305,306,307,308,309,310,311,312,313,314,315,316,317,318,319,321,324,325,326,327,328,329,332,333,334,335,340,341,342,343,357,358,359,360,361,362,363,364,365,366,367,368,472,474,476,479,480,482,485,486,1378,1379,1380,1381,1382,1383,1384,1385}
 Block.MEGA_SMASH_MAP = table.map{4, 60, 90, 186, 188, 226, 293, 457, 526, 668, 669, 721}
 -- Helper to prevent destroying non-smashable solid ground
@@ -4471,6 +4579,10 @@ void unload()
     if(s_savedOrigPhys)
     {
         Physics.PlayerJumpHeight = s_origJumpHeight;
+        Physics.PlayerJumpVelocity = s_origJumpVelocity;
+        Physics.PlayerNPCJumpHeight = s_origNPCJumpHeight;
+        Physics.PlayerHeadJumpHeight = s_origHeadJumpHeight;
+        Physics.PlayerBlockJumpHeight = s_origBlockJumpHeight;
         Physics.PlayerGravity = s_origPlayerGrav;
         Physics.PlayerRunSpeed = s_origRunSpeed;
         Physics.PlayerWalkSpeed = s_origWalkSpeed;
@@ -4562,6 +4674,10 @@ void onLevelLoad()
     if(!s_savedOrigPhys)
     {
         s_origJumpHeight = Physics.PlayerJumpHeight;
+        s_origJumpVelocity = Physics.PlayerJumpVelocity;
+        s_origNPCJumpHeight = Physics.PlayerNPCJumpHeight;
+        s_origHeadJumpHeight = Physics.PlayerHeadJumpHeight;
+        s_origBlockJumpHeight = Physics.PlayerBlockJumpHeight;
         s_origPlayerGrav = Physics.PlayerGravity;
         s_origRunSpeed = Physics.PlayerRunSpeed;
         s_origWalkSpeed = Physics.PlayerWalkSpeed;
