@@ -1175,7 +1175,7 @@ static int l_npc_index(lua_State* L)
     else if(strcmp(k, "animationTimer") == 0) lua_pushinteger(L, (int)n.FrameCount);
     else if(strcmp(k, "collidesBlockLeft") == 0) lua_pushboolean(L, npcTouchesBlockEdge(n.Location, 0));
     else if(strcmp(k, "collidesBlockRight") == 0) lua_pushboolean(L, npcTouchesBlockEdge(n.Location, 1));
-    else if(strcmp(k, "collidesBlockTop") == 0) lua_pushboolean(L, npcTouchesBlockEdge(n.Location, 2));
+    else if(strcmp(k, "collidesBlockTop") == 0 || strcmp(k, "collidesBlockUp") == 0) lua_pushboolean(L, npcTouchesBlockEdge(n.Location, 2));
     else if(strcmp(k, "collidesBlockBottom") == 0) lua_pushboolean(L, npcTouchesBlockEdge(n.Location, 3));
     else if(strcmp(k, "frameCount") == 0) lua_pushinteger(L, (int)n.FrameCount);
     else if(strcmp(k, "active") == 0) lua_pushboolean(L, n.Active);
@@ -1519,6 +1519,9 @@ static int l_Defines_index(lua_State* L)
     else if(strcmp(k, "stophit") == 0 || strcmp(k, "stopHit") == 0) lua_pushinteger(L, StopHit);
     else if(strcmp(k, "levelFreeze") == 0) lua_pushboolean(L, 0);
     else if(strcmp(k, "weak_lava") == 0) lua_pushboolean(L, s_weakLava ? 1 : 0);
+    else if(strcmp(k, "coinValue") == 0) lua_pushinteger(L, 1);
+    else if(strcmp(k, "coin5Value") == 0) lua_pushinteger(L, 5);
+    else if(strcmp(k, "coin20Value") == 0) lua_pushinteger(L, 20);
     else if(strncmp(k, "cheat_", 6) == 0) lua_pushboolean(L, 0);
     else { lua_rawget(L, 1); if(lua_isnil(L, -1)) { lua_pop(L, 1); lua_pushnumber(L, 0); } }
     return 1;
@@ -2533,6 +2536,32 @@ static int l_Misc_log(lua_State* L)
     return 0;
 }
 
+static int l_Misc_givePoints(lua_State* L)
+{
+    int pts = (int)luaL_checkinteger(L, 1);
+    Location_t loc;
+    if(lua_istable(L, 2))
+    {
+        lua_getfield(L, 2, "x"); if(lua_isnumber(L, -1)) loc.X = dToNum(lua_tonumber(L, -1)); lua_pop(L, 1);
+        lua_getfield(L, 2, "y"); if(lua_isnumber(L, -1)) loc.Y = dToNum(lua_tonumber(L, -1)); lua_pop(L, 1);
+    }
+    MoreScore(pts, loc);
+    return 0;
+}
+
+static std::unordered_map<unsigned long, double> s_globalMemExtra;
+static int l_global_mem(lua_State* L)
+{
+    unsigned long addr = (unsigned long)luaL_checkinteger(L, 1);
+    bool isSet = (lua_gettop(L) >= 3 && !lua_isnil(L, 3));
+    double inVal = isSet ? (lua_isboolean(L, 3) ? (lua_toboolean(L, 3) ? 1.0 : 0.0) : lua_tonumber(L, 3)) : 0.0;
+    if(addr == 0x00B2C5A8UL) { if(isSet) Coins = (int)inVal; lua_pushnumber(L, (double)Coins); return 1; }
+    if(addr == 0x00B2C5ACUL) { if(isSet) Lives = (int)inVal; lua_pushnumber(L, (double)Lives); return 1; }
+    if(isSet) s_globalMemExtra[addr] = inVal;
+    lua_pushnumber(L, s_globalMemExtra[addr]);
+    return 1;
+}
+
 static int l_Misc_resolveFile(lua_State* L)
 {
     if(lua_isnil(L, 1) || !lua_isstring(L, 1)) { lua_pushnil(L); return 1; }
@@ -2605,6 +2634,7 @@ static int l_require(lua_State* L)
                          modName == "routine" || modName == "vector" ||
                          modName == "ext/easing" || modName == "easing" ||
                          modName == "npcs/AI/starman" ||
+                         modName == "npcs/ai/starcoin" || modName == "npcs/AI/starcoin" ||
                          modName == "playerManager" || modName == "npcs/AI/goalTape");
 
     lua_getfield(L, LUA_REGISTRYINDEX, "_XTechLoaded");
@@ -2818,11 +2848,13 @@ static void registerAPI(lua_State* L)
     // SFX, Effect, Misc, Camera, lunatime
     lua_newtable(L); regFn(L, "play", l_SFX_play); regFn(L, "open", l_SFX_open); regFn(L, "create", l_SFX_play); lua_setglobal(L, "SFX");
     lua_newtable(L); regFn(L, "spawn", l_Effect_spawn); regFn(L, "count", l_Effect_count); lua_setglobal(L, "Effect");
+    lua_pushcfunction(L, l_global_mem, "mem"); lua_setglobal(L, "mem");
 
     lua_newtable(L);
     regFn(L, "log", l_Misc_log);
     regFn(L, "resolveFile", l_Misc_resolveFile);
     regFn(L, "resolveGraphicsFile", l_Misc_resolveFile);
+    regFn(L, "givePoints", l_Misc_givePoints);
     lua_setglobal(L, "Misc");
 
     lua_newtable(L); regFn(L, "getIntersecting", l_Liquid_getIntersecting); lua_setglobal(L, "Liquid");
@@ -3393,6 +3425,7 @@ Sprite = setmetatable({
 
 
 HARM_TYPE_EXT_HAMMER = 3
+HARM_TYPE_EXT_FIRE = 3
 function math.sign(x) if x > 0 then return 1 elseif x < 0 then return -1 else return 0 end end
 function math.clamp(x, a, b) return math.max(a, math.min(b, x)) end
 
@@ -4064,6 +4097,8 @@ local mods = {
     },
     ["npcs/AI/goalTape"] = { playerInfo = {} },
     ["npcs/AI/starman"] = { ignore = {} },
+    ["npcs/ai/starcoin"] = { collect = function() end },
+    ["npcs/AI/starcoin"] = { collect = function() end },
     ["blocks/blockutils"] = {
         visible = function(cam, x, y, w, h)
             if not cam then return true end
