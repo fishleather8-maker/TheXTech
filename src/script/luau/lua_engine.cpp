@@ -2439,12 +2439,13 @@ static int l_Effect_spawn(lua_State* L)
         lua_pop(L, 1);
     }
     bool centered = (lua_isnumber(L, 2) && lua_gettop(L) >= 4 && lua_isboolean(L, 4) && lua_toboolean(L, 4) != 0);
+    int variant = (lua_isnumber(L, 2) && lua_gettop(L) >= 4 && lua_isnumber(L, 4)) ? (int)lua_tointeger(L, 4) : 1;
     if(id > maxEffectType)
     {
         std::string pngPath = resolveFileAny("effect-" + std::to_string(id) + ".png", true);
         if(!pngPath.empty())
         {
-            int frames = 1, framespeed = 4, xOff = 0, yOff = 0;
+            int frames = 1, framespeed = 4, variants = 1, lifetime = 0, xOff = 0, yOff = 0;
             std::string txtPath = resolveFileAny("effect-" + std::to_string(id) + ".txt", true);
             if(!txtPath.empty())
             {
@@ -2456,18 +2457,24 @@ static int l_Effect_spawn(lua_State* L)
                         int val = 0;
                         if(std::sscanf(line, " frames = %d", &val) == 1 && val >= 1) frames = val;
                         else if(std::sscanf(line, " framespeed = %d", &val) == 1 && val >= 1) framespeed = val;
+                        else if(std::sscanf(line, " variants = %d", &val) == 1 && val >= 1) variants = val;
+                        else if(std::sscanf(line, " lifetime = %d", &val) == 1 && val >= 1) lifetime = val;
                         else if(std::sscanf(line, " xOffset = %d", &val) == 1) xOff = val;
                         else if(std::sscanf(line, " yOffset = %d", &val) == 1) yOff = val;
                     }
                     std::fclose(fp);
                 }
             }
+            if(frames == 1 && lifetime > 0) framespeed = lifetime;
+            if(variant < 1) variant = 1;
+            if(variant > variants) variant = ((variant - 1) % variants) + 1;
             lua_getglobal(L, "_XTechSpawnCustomEffect");
             if(lua_isfunction(L, -1))
             {
                 lua_pushinteger(L, id); lua_pushnumber(L, x + xOff); lua_pushnumber(L, y + yOff);
                 lua_pushinteger(L, frames); lua_pushinteger(L, framespeed); lua_pushboolean(L, centered ? 1 : 0);
-                if(lua_pcall(L, 6, 0, 0) != 0) lua_pop(L, 1);
+                lua_pushinteger(L, variants); lua_pushinteger(L, variant);
+                if(lua_pcall(L, 8, 0, 0) != 0) lua_pop(L, 1);
                 lua_newtable(L);
                 lua_pushnumber(L, x); lua_setfield(L, -2, "x");
                 lua_pushnumber(L, y); lua_setfield(L, -2, "y");
@@ -3684,7 +3691,7 @@ end
 local _XTechNpcDeathEffects = {}
 _XTechCustomEffects = _XTechCustomEffects or {}
 local _customEffImgCache = {}
-function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered)
+function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variants, variant)
     local img = _customEffImgCache[id]
     if not img then
         img = Graphics.loadImageResolved("effect-" .. tostring(id) .. ".png")
@@ -3693,9 +3700,11 @@ function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered)
     end
     frames = math.max(1, frames or 1)
     framespeed = math.max(1, framespeed or 4)
+    variants = math.max(1, variants or 1)
+    variant = math.max(1, math.min(variants, variant or 1))
     local fw = img.width or 32
-    local fh = math.floor((img.height or 32) / frames)
-    table.insert(_XTechCustomEffects, { img = img, x = centered and (x - fw * 0.5) or x, y = centered and (y - fh * 0.5) or y, fw = fw, fh = fh, frames = frames, framespeed = framespeed, frame = 0, timer = 0 })
+    local fh = math.floor((img.height or 32) / (frames * variants))
+    table.insert(_XTechCustomEffects, { img = img, x = centered and (x - fw * 0.5) or x, y = centered and (y - fh * 0.5) or y, fw = fw, fh = fh, frames = frames, framespeed = framespeed, rowOffset = (variant - 1) * frames, frame = 0, timer = 0 })
 end
 function _XTechTickCustomEffects()
     for i = #_XTechCustomEffects, 1, -1 do
@@ -3709,7 +3718,7 @@ function _XTechTickCustomEffects()
 end
 function _XTechDrawCustomEffects()
     for _, e in ipairs(_XTechCustomEffects) do
-        Graphics.drawBox{ texture = e.img, x = e.x, y = e.y, sourceX = 0, sourceY = e.frame * e.fh, sourceWidth = e.fw, sourceHeight = e.fh, width = e.fw, height = e.fh, sceneCoords = true, priority = -5 }
+        Graphics.drawBox{ texture = e.img, x = e.x, y = e.y, sourceX = 0, sourceY = ((e.rowOffset or 0) + e.frame) * e.fh, sourceWidth = e.fw, sourceHeight = e.fh, width = e.fw, height = e.fh, sceneCoords = true, priority = -5 }
     end
 end
 function npcManager.registerHarmTypes(id, harmTypes, effectMap)
@@ -4834,7 +4843,7 @@ void onTickNPC(int npcIdx)
 
 
 
-    if(cb.isWalker && !cb.dontMove && cb.onTick == XTECH_NOREF && cb.onTickEnd == XTECH_NOREF && n.HoldingPlayer == 0 && n.Effect == NPCEFF_NORMAL && n.Killed == 0)
+    if(cb.isWalker && !cb.dontMove && (cb.powerup || (cb.onTick == XTECH_NOREF && cb.onTickEnd == XTECH_NOREF)) && n.HoldingPlayer == 0 && n.Effect == NPCEFF_NORMAL && n.Killed == 0)
     {
         if(n.TurnAround) { n.Direction = -n.Direction; n.TurnAround = false; }
         if(n.Direction == 0) n.Direction = 1;
