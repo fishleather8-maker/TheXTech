@@ -1021,10 +1021,10 @@ static int l_npc_transform(lua_State* L)
 static bool npcTouchesBlockEdge(const Location_t& loc, int side)
 {
     Location_t probe = loc;
-    if(side == 0) { probe.X = dToNum(numToD(loc.X) - 2.0); probe.Width = dToNum(2.0); probe.Y = dToNum(numToD(loc.Y) + 4.0); probe.Height = dToNum(std::max(2.0, numToD(loc.Height) - 8.0)); }
-    else if(side == 1) { probe.X = dToNum(numToD(loc.X) + numToD(loc.Width)); probe.Width = dToNum(2.0); probe.Y = dToNum(numToD(loc.Y) + 4.0); probe.Height = dToNum(std::max(2.0, numToD(loc.Height) - 8.0)); }
-    else if(side == 2) { probe.Y = dToNum(numToD(loc.Y) - 2.0); probe.Height = dToNum(2.0); probe.X = dToNum(numToD(loc.X) + 3.0); probe.Width = dToNum(std::max(2.0, numToD(loc.Width) - 6.0)); }
-    else { probe.Y = dToNum(numToD(loc.Y) + numToD(loc.Height)); probe.Height = dToNum(2.0); probe.X = dToNum(numToD(loc.X) + 3.0); probe.Width = dToNum(std::max(2.0, numToD(loc.Width) - 6.0)); }
+    if(side == 0) { probe.X = dToNum(numToD(loc.X) - 2.5); probe.Width = dToNum(2.5); probe.Y = dToNum(numToD(loc.Y) + 1.0); probe.Height = dToNum(std::max(2.0, numToD(loc.Height) - 2.0)); }
+    else if(side == 1) { probe.X = dToNum(numToD(loc.X) + numToD(loc.Width)); probe.Width = dToNum(2.5); probe.Y = dToNum(numToD(loc.Y) + 1.0); probe.Height = dToNum(std::max(2.0, numToD(loc.Height) - 2.0)); }
+    else if(side == 2) { probe.Y = dToNum(numToD(loc.Y) - 2.5); probe.Height = dToNum(2.5); probe.X = dToNum(numToD(loc.X) + 1.0); probe.Width = dToNum(std::max(2.0, numToD(loc.Width) - 2.0)); }
+    else { probe.Y = dToNum(numToD(loc.Y) + numToD(loc.Height)); probe.Height = dToNum(2.5); probe.X = dToNum(numToD(loc.X) + 1.0); probe.Width = dToNum(std::max(2.0, numToD(loc.Width) - 2.0)); }
 
     for(int i = 1; i <= numBlock; ++i)
     {
@@ -1103,6 +1103,7 @@ static int l_npc_mem(lua_State* L)
     switch(off)
     {
     case 0x64: return retVal(n.Generator ? 1 : 0);
+    case 0x120: if(isSet) n.TurnAround = (inVal != 0); return retVal(n.TurnAround ? 1 : 0);
     case 0x26: if(isSet) n.TailCD = (uint8_t)inVal; return retVal(n.TailCD);
     case 0x122: if(isSet) n.Killed = (vbint_t)inVal; return retVal(n.Killed);
     case 0x156: if(isSet) n.Immune = (vbint_t)inVal; return retVal(n.Immune);
