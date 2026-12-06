@@ -107,6 +107,7 @@ struct NpcCallbacks
     bool hasSpeed = false;
     double speed = 1.0;
     bool dontMove = false;
+    bool isWalker = false;
     bool powerup = false;
     bool isInteractable = false;
     bool hasHarmTypes = false;
@@ -156,6 +157,7 @@ int s_customPowerupTexId[MAX_PLR_SLOTS] = {};
 bool s_hideSprite[MAX_PLR_SLOTS] = {};
 int s_plrDataRef[MAX_PLR_SLOTS];
 KeyStatePrev s_prevKeys[MAX_PLR_SLOTS];
+KeyStatePrev s_rawKeys[MAX_PLR_SLOTS];
 std::unordered_map<int, double> s_plrMemExtra[MAX_PLR_SLOTS];
 
 int s_npcDataRef[maxNPCs + 1];
@@ -768,6 +770,29 @@ static int l_plrkeys_newindex(lua_State* L)
     return 0;
 }
 
+static int l_plrrawkeys_index(lua_State* L)
+{
+    PlrKeysHandle* u = (PlrKeysHandle*)luaL_checkudata(L, 1, "XTechPlayerRawKeys");
+    const char* k = luaL_checkstring(L, 2);
+    if(u->idx < 1 || u->idx > numPlayers) { lua_pushboolean(L, 0); return 1; }
+    int slot = (u->idx < MAX_PLR_SLOTS) ? u->idx : 0;
+    const auto& cur = s_rawKeys[slot];
+    const auto& prev = s_prevKeys[slot];
+    if(strcmp(k, "left") == 0) pushKeyState(L, cur.left, prev.left);
+    else if(strcmp(k, "right") == 0) pushKeyState(L, cur.right, prev.right);
+    else if(strcmp(k, "up") == 0) pushKeyState(L, cur.up, prev.up);
+    else if(strcmp(k, "down") == 0) pushKeyState(L, cur.down, prev.down);
+    else if(strcmp(k, "jump") == 0) pushKeyState(L, cur.jump, prev.jump);
+    else if(strcmp(k, "altJump") == 0) pushKeyState(L, cur.altJump, prev.altJump);
+    else if(strcmp(k, "run") == 0) pushKeyState(L, cur.run, prev.run);
+    else if(strcmp(k, "altRun") == 0) pushKeyState(L, cur.altRun, prev.altRun);
+    else if(strcmp(k, "drop") == 0) pushKeyState(L, cur.drop, prev.drop);
+    else if(strcmp(k, "start") == 0) pushKeyState(L, cur.start, prev.start);
+    else lua_pushboolean(L, 0);
+    return 1;
+}
+static int l_plrrawkeys_newindex(lua_State*) { return 0; }
+
 static int l_plr_index(lua_State* L)
 {
     PlrHandle* u = (PlrHandle*)luaL_checkudata(L, 1, "XTechPlayer");
@@ -898,6 +923,13 @@ static int l_plr_index(lua_State* L)
         PlrKeysHandle* uk = (PlrKeysHandle*)lua_newuserdata(L, sizeof(PlrKeysHandle));
         uk->idx = u->idx;
         luaL_getmetatable(L, "XTechPlayerKeys");
+        lua_setmetatable(L, -2);
+    }
+    else if(strcmp(k, "rawKeys") == 0)
+    {
+        PlrKeysHandle* uk = (PlrKeysHandle*)lua_newuserdata(L, sizeof(PlrKeysHandle));
+        uk->idx = u->idx;
+        luaL_getmetatable(L, "XTechPlayerRawKeys");
         lua_setmetatable(L, -2);
     }
     else
@@ -1845,6 +1877,7 @@ static int l_NPC_config(lua_State* L)
     getBool("powerup", [&](bool v){ cb.powerup = v; if(v) { t.IsABonus = true; t.WontHurt = true; } });
     getBool("isinteractable", [&](bool v){ cb.isInteractable = v; if(v) t.WontHurt = true; });
     getBool("dontmove", [&](bool v){ cb.dontMove = v; });
+    getBool("iswalker", [&](bool v){ cb.isWalker = v; });
     getBool("nofireball", [&](bool v){ t.NoFireBall = v; });
     getBool("noiceball", [&](bool v){ t.NoIceBall = v; });
     getBool("foreground", [&](bool v){ t.Foreground = v; });
@@ -2771,6 +2804,11 @@ static void registerAPI(lua_State* L)
     regFn(L, "__newindex", l_plrkeys_newindex);
     lua_pop(L, 1);
 
+    luaL_newmetatable(L, "XTechPlayerRawKeys");
+    regFn(L, "__index", l_plrrawkeys_index);
+    regFn(L, "__newindex", l_plrrawkeys_newindex);
+    lua_pop(L, 1);
+
     luaL_newmetatable(L, "XTechPlayer");
     regFn(L, "__index", l_plr_index);
     regFn(L, "__eq", l_plr_eq);
@@ -3134,6 +3172,17 @@ function Explosion.spawn(x, y, id)
             if ((cx - x) * (cx - x) + (cy - y) * (cy - y)) <= r2 then n:harm(HARM_TYPE_NPC) end
         end
     end
+    for _, b in ipairs(Block.getIntersecting(x - r, y - r, x + r, y + r)) do
+        if b and not b.isHidden then
+            local cx, cy = b.x + b.width * 0.5, b.y + b.height * 0.5
+            local br = r + 16
+            if ((cx - x) * (cx - x) + (cy - y) * (cy - y)) <= (br * br) then
+                local bcfg = Block.config[b.id]
+                if bcfg and bcfg.smashable > 0 then b:remove(true)
+                elseif bcfg and bcfg.bumpable then b:hit() end
+            end
+        end
+    end
 end
 -- SFX.open & SFX.create bound in C++ for real OGG/WAV playback
 
@@ -3439,7 +3488,8 @@ Sprite = setmetatable({
             height = opts.height or h,
             pivot = opts.align or opts.pivot or {x = 0, y = 0},
             texpivot = opts.texpivot or {x = 0, y = 0},
-            scale = opts.scale or {x = 1, y = 1}
+            scale = opts.scale or {x = 1, y = 1},
+            priority = opts.priority
         }, _SpriteMT)
     end
 })
@@ -3464,6 +3514,11 @@ local _ColorMT
 _ColorMT = {
     __concat = function(c, alpha)
         return setmetatable({ r = c.r, g = c.g, b = c.b, a = alpha or 1 }, _ColorMT)
+    end,
+    __mul = function(a, b)
+        if type(a) == "number" then return setmetatable({ r = b.r, g = b.g, b = b.b, a = (b.a or 1) * a }, _ColorMT)
+        elseif type(b) == "number" then return setmetatable({ r = a.r, g = a.g, b = a.b, a = (a.a or 1) * b }, _ColorMT)
+        else return setmetatable({ r = (a.r or 1)*(b.r or 1), g = (a.g or 1)*(b.g or 1), b = (a.b or 1)*(b.b or 1), a = (a.a or 1)*(b.a or 1) }, _ColorMT) end
     end
 }
 local function makeColor(r, g, b, a)
@@ -4576,6 +4631,14 @@ void onLevelLoad()
 
 void onTick()
 {
+    for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
+    {
+        const auto& c = Player[i].Controls;
+        auto& raw = s_rawKeys[i];
+        raw.left = c.Left; raw.right = c.Right; raw.up = c.Up; raw.down = c.Down;
+        raw.jump = c.Jump; raw.altJump = c.AltJump; raw.run = c.Run; raw.altRun = c.AltRun;
+        raw.drop = c.Drop; raw.start = c.Start;
+    }
     if(GameMenu || LevelEditor || GameOutro)
     {
         if(s_L) unload();
@@ -4764,6 +4827,12 @@ void onTickNPC(int npcIdx)
 
 
 
+    if(cb.isWalker && !cb.dontMove && cb.onTick == XTECH_NOREF && cb.onTickEnd == XTECH_NOREF && n.HoldingPlayer == 0 && n.Effect == NPCEFF_NORMAL && n.Killed == 0)
+    {
+        if(n.TurnAround) { n.Direction = -n.Direction; n.TurnAround = false; }
+        if(n.Direction == 0) n.Direction = 1;
+        n.Location.SpeedX = dToNum(cb.speed * 1.2 * (double)n.Direction);
+    }
     if(cb.onTick != XTECH_NOREF)
     {
         refGet(s_L, cb.onTick);
