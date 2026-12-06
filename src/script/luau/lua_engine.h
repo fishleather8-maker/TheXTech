@@ -23,6 +23,7 @@ namespace LuaEngine
     bool onKillNPC(int npcIdx, int reason);
     void onNpcSwapped(int dstIdx, int srcIdx);
     bool onPlayerHurt(int plrIdx);
+    bool hasCustomPowerup(int plrIdx, const char* name);
     void onPreDrawPlayer(Player_t& p, int Z);
     bool onPlayerLavaHarm(int plrIdx);
     bool isWeakLava();

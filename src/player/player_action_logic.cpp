@@ -23,6 +23,7 @@
 #include "player/player_update_priv.h"
 #include "config.h"
 #include "layers.h"
+#include "script/luau/lua_engine.h"
 #include "npc.h"
 #include "npc_traits.h"
 #include "phys_env.h"
@@ -575,7 +576,7 @@ void PowerUps(const int A)
     if(!p.Slide && p.Vine == 0 && p.Character != 5 && (!p.Duck || p.AquaticSwim) && p.Mount <= 1 && p.HoldingNPC <= 0)
     {
         // Hammer Throw Code
-        if(p.State == 6)
+        if(p.State == 6 && !LuaEngine::hasCustomPowerup(A, "Spikeball Suit"))
         {
             if(p.FireBallCD <= 0)
             {

@@ -1246,11 +1246,24 @@ static int l_npc_index(lua_State* L)
         if(s_npcDataRef[rIdx] == XTECH_NOREF)
         {
             lua_newtable(L);
+            lua_newtable(L);
+            lua_setfield(L, -2, "_basegame");
             lua_pushvalue(L, -1);
             s_npcDataRef[rIdx] = refMake(L);
         }
         else
+        {
             refGet(L, s_npcDataRef[rIdx]);
+            lua_getfield(L, -1, "_basegame");
+            if(lua_isnil(L, -1))
+            {
+                lua_pop(L, 1);
+                lua_newtable(L);
+                lua_setfield(L, -2, "_basegame");
+            }
+            else
+                lua_pop(L, 1);
+        }
     }
     else
     {
@@ -1531,6 +1544,8 @@ static int l_blk_index(lua_State* L)
     else if(strcmp(k, "y") == 0) lua_pushnumber(L, numToD(b.Location.Y));
     else if(strcmp(k, "width") == 0) lua_pushnumber(L, numToD(b.Location.Width));
     else if(strcmp(k, "height") == 0) lua_pushnumber(L, numToD(b.Location.Height));
+    else if(strcmp(k, "speedX") == 0) lua_pushnumber(L, numToD(b.Location.SpeedX));
+    else if(strcmp(k, "speedY") == 0) lua_pushnumber(L, numToD(b.Location.SpeedY));
     else if(strcmp(k, "hidden") == 0 || strcmp(k, "isHidden") == 0) lua_pushboolean(L, b.Hidden);
     else if(strcmp(k, "contentID") == 0) lua_pushinteger(L, (int)b.Special);
     else if(strcmp(k, "data") == 0)
@@ -2221,17 +2236,23 @@ static int l_Graphics_drawBox(lua_State* L)
             unsigned int flip = X_FLIP_NONE;
             if(w < 0) { w = -w; flip = 1; }
             if(centered) { x -= w * 0.5; y -= h * 0.5; }
+            double rotNorm = rot;
+            if(rotNorm >= 360.0 || rotNorm <= -360.0)
+                rotNorm -= ((long long)(rotNorm / 360.0)) * 360.0;
+            if(rotNorm < 0.0) rotNorm += 360.0;
+            int16_t rotDeg = (int16_t)(rotNorm + 0.5);
+            if(rotDeg >= 360) rotDeg -= 360;
             if(s_inPreDrawPlayer && prio >= -25.0)
             {
                 DeferredDrawBox dd;
                 dd.isTextured = true; dd.texId = texId;
                 dd.x = (int)x; dd.y = (int)y; dd.w = (int)w; dd.h = (int)h;
                 dd.sx = sx; dd.sy = sy; dd.sw = sw; dd.sh = sh;
-                dd.rot = rot; dd.flip = flip; dd.col = col;
+                dd.rot = rotDeg; dd.flip = flip; dd.col = col;
                 s_deferredDraws.push_back(dd);
             }
             else
-                XRender::renderTextureScaleEx((int)x, (int)y, (int)w, (int)h, pic, sx, sy, sw, sh, (int16_t)rot, nullptr, flip, col);
+                XRender::renderTextureScaleEx((int)x, (int)y, (int)w, (int)h, pic, sx, sy, sw, sh, rotDeg, nullptr, flip, col);
         }
         else
         {
@@ -3215,6 +3236,9 @@ RNG = {
 Level = Level or {}
 function Level.endState() return 0 end
 Level.winState = Level.endState
+if LEVEL_WIN_TYPE_NONE == nil then LEVEL_WIN_TYPE_NONE = 0 end
+if DIR_LEFT == nil then DIR_LEFT = -1 end
+if DIR_RIGHT == nil then DIR_RIGHT = 1 end
 
 Cheats = {
     register = function() end,
@@ -3401,7 +3425,7 @@ Block.config = setmetatable({}, {
             local bump = (id == 5 or id == 8 or id == 88 or id == 193)
             local fslope = (_XTechFloorSlope and _XTechFloorSlope[id]) or 0
             local cslope = (_XTechCeilSlope and _XTechCeilSlope[id]) or 0
-            _blkCfgStore[id] = { bumpable = bump, smashable = smash, floorslope = fslope, ceilingslope = cslope, playerfilter = 0 }
+            _blkCfgStore[id] = { bumpable = bump, smashable = smash, floorslope = fslope, ceilingslope = cslope, playerfilter = 0, npcfilter = 0, passthrough = false }
         end
         return _blkCfgStore[id]
     end
@@ -3516,12 +3540,27 @@ function _SpriteMT:draw(args)
     local dx = baseX + (0.5 - px) * absW
     local dy = baseY + (0.5 - py) * absH
 
-    local srcW = (type(self.texture) == 'table' and self.texture.width) or absW
+    local texW = (type(self.texture) == 'table' and self.texture.width) or absW
     local texH = (type(self.texture) == 'table' and self.texture.height) or absH
-    local frCount = math.max(1, self.frames or 1)
-    local srcH = (frCount > 1 and texH > 0) and math.floor(texH / frCount) or absH
-    local frIdx = math.max(0, (args and args.frame or 1) - 1)
-    local srcY = frIdx * srcH
+    local frXCount, frYCount = 1, 1
+    if type(self.frames) == 'table' then
+        frXCount = math.max(1, math.floor(self.frames.x or self.frames[1] or 1))
+        frYCount = math.max(1, math.floor(self.frames.y or self.frames[2] or 1))
+    else
+        frYCount = math.max(1, math.floor(self.frames or 1))
+    end
+    local srcW = (frXCount > 1 and texW > 0) and math.floor(texW / frXCount) or texW
+    local srcH = (frYCount > 1 and texH > 0) and math.floor(texH / frYCount) or absH
+    local frArg = args and args.frame or 1
+    local frXIdx, frYIdx = 0, 0
+    if type(frArg) == 'table' then
+        frXIdx = math.max(0, math.floor(frArg.x or frArg[1] or 1) - 1)
+        frYIdx = math.max(0, math.floor(frArg.y or frArg[2] or 1) - 1)
+    else
+        frYIdx = math.max(0, math.floor(frArg) - 1)
+    end
+    local srcX = frXIdx * srcW
+    local srcY = frYIdx * srcH
     local drawW = (self.width < 0 and -absW or absW) * sx_scale
     local drawH = absH * sy_scale
 
@@ -3531,7 +3570,7 @@ function _SpriteMT:draw(args)
         y = dy,
         width = drawW,
         height = drawH,
-        sourceX = 0,
+        sourceX = srcX,
         sourceY = srcY,
         sourceWidth = srcW,
         sourceHeight = srcH,
@@ -3578,13 +3617,22 @@ Sprite = setmetatable({
     __call = function(_, opts)
         opts = opts or {}
         local tex = opts.texture or 0
-        local frames = math.max(1, math.floor(opts.frames or 1))
+        local framesX, framesY, framesField = 1, 1, 1
+        if type(opts.frames) == 'table' then
+            framesX = math.max(1, math.floor(opts.frames.x or opts.frames[1] or 1))
+            framesY = math.max(1, math.floor(opts.frames.y or opts.frames[2] or 1))
+            framesField = { x = framesX, y = framesY }
+        else
+            framesY = math.max(1, math.floor(opts.frames or 1))
+            framesField = framesY
+        end
         local w, h = 0, 0
         if type(tex) == 'table' then w = tex.width or 0; h = tex.height or 0 elseif tex ~= 0 then w, h = Graphics.getImageSize(tex) end
-        if frames > 1 and h > 0 then h = math.floor(h / frames) end
+        if framesX > 1 and w > 0 then w = math.floor(w / framesX) end
+        if framesY > 1 and h > 0 then h = math.floor(h / framesY) end
         return setmetatable({
             texture = tex,
-            frames = frames,
+            frames = framesField,
             x = opts.x or 0,
             y = opts.y or 0,
             position = opts.position,
@@ -3689,6 +3737,15 @@ if KEYS_PRESSED == nil then KEYS_PRESSED = 1 end
 if KEYS_RELEASED == nil then KEYS_RELEASED = 0 end
 Block.SLOPE_MAP = _XTechSlopeSet or table.map{299,300,301,302,305,306,307,308,309,310,311,312,313,314,315,316,317,318,319,321,324,325,326,327,328,329,332,333,334,335,340,341,342,343,357,358,359,360,361,362,363,364,365,366,367,368,472,474,476,479,480,482,485,486,1378,1379,1380,1381,1382,1383,1384,1385}
 Block.MEGA_SMASH_MAP = table.map{4, 60, 90, 186, 188, 226, 293, 457, 526, 668, 669, 721}
+Block.MEGA_STURDY_MAP = Block.MEGA_STURDY_MAP or table.map{668, 669}
+Block.SLOPE_LR_FLOOR_MAP = {}
+Block.SLOPE_RL_FLOOR_MAP = {}
+if _XTechFloorSlope then
+    for id, dir in pairs(_XTechFloorSlope) do
+        if dir < 0 then Block.SLOPE_LR_FLOOR_MAP[id] = true
+        elseif dir > 0 then Block.SLOPE_RL_FLOOR_MAP[id] = true end
+    end
+end
 -- Helper to prevent destroying non-smashable solid ground
 function Block.isSmashable(id)
     return Block.MEGA_SMASH_MAP[id] or (Block.config[id] and Block.config[id].smashable and Block.config[id].smashable >= 3)
@@ -5241,6 +5298,15 @@ bool onPlayerLavaHarm(int plrIdx)
 bool isBlockCustomInvisible(int blockIdx)
 {
     return (blockIdx >= 1 && blockIdx <= maxBlocks && s_blockLogicalId[blockIdx] > maxBlockType);
+}
+
+bool hasCustomPowerup(int plrIdx, const char* name)
+{
+    if(!s_L || !name) return false;
+    int slot = plrIdx;
+    int maxSlots = (int)(sizeof(s_customPowerup) / sizeof(s_customPowerup[0]));
+    if(slot < 0 || slot >= maxSlots) return false;
+    return s_customPowerup[slot] == name;
 }
 
 bool onPlayerHurt(int plrIdx)
