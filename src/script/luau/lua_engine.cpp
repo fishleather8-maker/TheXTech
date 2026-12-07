@@ -5656,6 +5656,14 @@ bool hasCustomPowerup(int plrIdx, const char* name)
     if(slot < 0 || slot >= maxSlots) return false;
     return s_customPowerup[slot] == name;
 }
+bool hasAnyCustomPowerup(int plrIdx)
+{
+    if(!s_L) return false;
+    int slot = plrIdx;
+    int maxSlots = (int)(sizeof(s_customPowerup) / sizeof(s_customPowerup[0]));
+    if(slot < 0 || slot >= maxSlots) return false;
+    return !s_customPowerup[slot].empty();
+}
 
 bool onPlayerHurt(int plrIdx)
 {

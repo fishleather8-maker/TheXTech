@@ -24,6 +24,7 @@ namespace LuaEngine
     void onNpcSwapped(int dstIdx, int srcIdx);
     bool onPlayerHurt(int plrIdx);
     bool hasCustomPowerup(int plrIdx, const char* name);
+    bool hasAnyCustomPowerup(int plrIdx);
     bool getCustomPlayerHitbox(const struct Player_t& p, int& w, int& h, int& dh);
     bool canGrabSide();
     bool canGrabTop();

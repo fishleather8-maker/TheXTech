@@ -600,12 +600,30 @@ void BlockHit(int A, bool HitDown, int whatPlayer)
             if(is_ancient)
                 nn.TimeLeft = 100;
 
+#ifdef THEXTECH_ENABLE_LUAU
+            bool is_custom_small_replace = (
+                (int)C == 751 || (int)C == 753 || (int)C == 756 || (int)C == 757 ||
+                (int)C == 759 || (int)C == 765 || (int)C == 768 || (int)C == 770 ||
+                (int)C == 800 || (int)C == 838 || (int)C == 840 || (int)C == 846 ||
+                (int)C == 848 || (int)C == 851 || (int)C == 853 || (int)C == 854 ||
+                (int)C == 861 || (int)C == 901
+            );
+            bool custom_player_gets_full = (whatPlayer > 0 && (Player[whatPlayer].State > 1 || Player[whatPlayer].Character == 5 || LuaEngine::hasAnyCustomPowerup(whatPlayer)));
+#endif
             // always give char 5 or big player full power
             bool player_gets_full = (whatPlayer > 0 && (Player[whatPlayer].State > 1 || Player[whatPlayer].Character == 5));
 
             // replacement index if full powerup should not be received
             NPCID replacement = C;
 
+#ifdef THEXTECH_ENABLE_LUAU
+            if(is_custom_small_replace)
+            {
+                if(!g_ClonedPlayerMode && !BattleMode && !custom_player_gets_full)
+                    replacement = NPCID_POWER_S3;
+            }
+            else
+#endif
             if(g_ClonedPlayerMode || BattleMode || player_gets_full)
             {
                 // never replace if cloned player, in battle mode, or the player that hit the block should get the full powerup
@@ -629,7 +647,11 @@ void BlockHit(int A, bool HitDown, int whatPlayer)
 
                 for(auto B = 1; B <= numPlayers; B++)
                 {
+#ifdef THEXTECH_ENABLE_LUAU
+                    if(Player[B].State == 1 && Player[B].Character != 5 && !(is_custom_small_replace && LuaEngine::hasAnyCustomPowerup(B)))
+#else
                     if(Player[B].State == 1 && Player[B].Character != 5)
+#endif
                     {
                         do_replace = true;
                         break;
@@ -654,6 +676,10 @@ void BlockHit(int A, bool HitDown, int whatPlayer)
 
             // note: minor SMBX64 bugfix, should be nn->TWidth in case nn's type has changed
             nn.Location.Width = (g_config.fix_npc_emerge_size) ? nn->TWidth : NPCWidth(C);
+#ifdef THEXTECH_ENABLE_LUAU
+            if(is_custom_small_replace && nn.Type != C)
+                nn.Location.Width = nn->TWidth;
+#endif
 
             // bug from ancient 101 case
             if(is_ancient && C == NPCID_FODDER_S3)
@@ -737,7 +763,11 @@ void BlockHit(int A, bool HitDown, int whatPlayer)
             else
             {
                 nn.Location.Y = b.Location.Y + 4;
+#ifdef THEXTECH_ENABLE_LUAU
+                nn.Location.Height = (is_custom_small_replace && nn.Type != C) ? nn->THeight : NPCHeight(C);
+#else
                 nn.Location.Height = NPCHeight(C);
+#endif
 
                 // hardcoded to 32 in ancient 101 / 104 / 201 cases
                 if(is_ancient)
