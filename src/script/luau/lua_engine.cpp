@@ -1153,12 +1153,55 @@ static bool npcTouchesBlockEdge(const Location_t& loc, int side)
     {
         if(Block[i].Hidden || Block[i].Invis || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
         int bt = Block[i].Type;
+        if(!aabbOverlap(probe, Block[i].Location)) continue;
+        if(BlockSlope[bt] != 0)
+        {
+            double bx = numToD(Block[i].Location.X), by = numToD(Block[i].Location.Y);
+            double bw = std::max(1.0, numToD(Block[i].Location.Width)), bh = numToD(Block[i].Location.Height);
+            double nx = numToD(loc.X), ny = numToD(loc.Y), nw = numToD(loc.Width), nh = numToD(loc.Height);
+            if(BlockSlope[bt] < 0)
+            {
+                if(side == 1) continue;
+                if(side == 2) { if(ny >= by + bh - 3.0) return true; continue; }
+                if(side == 0) { if(nx >= bx + bw - 4.0 && ny + nh > by + 4.0) return true; continue; }
+                double t = std::max(0.0, std::min(1.0, ((nx + nw) - bx) / bw));
+                if(ny + nh >= by + bh * (1.0 - t) - 2.5) return true;
+                continue;
+            }
+            else
+            {
+                if(side == 0) continue;
+                if(side == 2) { if(ny >= by + bh - 3.0) return true; continue; }
+                if(side == 1) { if(nx + nw <= bx + 4.0 && ny + nh > by + 4.0) return true; continue; }
+                double t = std::max(0.0, std::min(1.0, (nx - bx) / bw));
+                if(ny + nh >= by + bh * t - 2.5) return true;
+                continue;
+            }
+        }
+        if(BlockSlope2[bt] != 0)
+        {
+            double bx = numToD(Block[i].Location.X), by = numToD(Block[i].Location.Y);
+            double bw = std::max(1.0, numToD(Block[i].Location.Width)), bh = numToD(Block[i].Location.Height);
+            double nx = numToD(loc.X), ny = numToD(loc.Y), nw = numToD(loc.Width), nh = numToD(loc.Height);
+            if(side == 3) { if(ny + nh <= by + 3.0) return true; continue; }
+            if(BlockSlope2[bt] < 0)
+            {
+                if(side == 0) continue;
+                if(side == 1 && !(nx + nw <= bx + 4.0 && ny < by + bh - 4.0)) continue;
+            }
+            else
+            {
+                if(side == 1) continue;
+                if(side == 0 && !(nx >= bx + bw - 4.0 && ny < by + bh - 4.0)) continue;
+            }
+            return true;
+        }
         if(BlockIsSizable[bt] || BlockOnlyHitspot1[bt])
         {
             if(side != 3) continue;
             if(numToD(loc.Y) + numToD(loc.Height) > numToD(Block[i].Location.Y) + 10.0) continue;
         }
-        if(aabbOverlap(probe, Block[i].Location)) return true;
+        return true;
     }
     return false;
 }
@@ -1497,7 +1540,14 @@ static int l_blk_remove(lua_State* L)
     if(idx < 1 || idx > numBlock || Block[idx].Hidden) return 0;
     bool effect = (lua_gettop(L) >= 2 && !lua_isnil(L, 2)) ? (lua_toboolean(L, 2) != 0) : true;
     if(effect)
-        SafelyKillBlock(idx);
+    {
+        if(Block[idx].Kill == 0)
+        {
+            Block[idx].Kill = 9;
+            if(iBlocks < maxBlocks)
+                iBlock[++iBlocks] = idx;
+        }
+    }
     else
         KillBlock(idx, false);
     return 0;
@@ -2139,12 +2189,26 @@ static int l_Graphics_loadImage(lua_State* L)
         return 1;
     }
     std::string p = resolveFileAny(name, true);
+    if(p.empty()) p = resolveFileAny(std::string("powerups/") + name, true);
+    if(p.empty()) p = resolveFileAny(std::string("graphics/") + name, true);
+    if(p.empty()) p = resolveFileAny(std::string("graphics/npc/") + name, true);
+    if(p.empty()) p = resolveFileAny(std::string("scripts/") + name, true);
+    if(p.empty()) p = resolveFileAny(std::string("npcs/") + name, true);
     if(p.empty())
-        p = resolveFileAny(std::string("powerups/") + name, true);
-    if(p.empty())
-        p = resolveFileAny(std::string("graphics/") + name, true);
-    if(p.empty())
-        p = resolveFileAny(std::string("graphics/npc/") + name, true);
+    {
+        std::string sname = name;
+        auto sl = sname.find_last_of('/');
+        if(sl != std::string::npos)
+        {
+            std::string bn = sname.substr(sl + 1);
+            p = resolveFileAny(bn, true);
+            if(p.empty()) p = resolveFileAny(std::string("powerups/") + bn, true);
+            if(p.empty()) p = resolveFileAny(std::string("graphics/powerups/") + bn, true);
+            if(p.empty()) p = resolveFileAny(std::string("graphics/") + bn, true);
+            if(p.empty()) p = resolveFileAny(std::string("AI/") + bn, true);
+            if(p.empty()) p = resolveFileAny(std::string("npcs/AI/") + bn, true);
+        }
+    }
     if(p.empty())
     {
         std::string alt = name;
@@ -2400,8 +2464,25 @@ static int loadCustomSfx(const std::string& rawName)
         std::string n = rawName + ext;
         p = resolveFileAny(n, true);
         if(p.empty()) p = resolveFileAny("powerups/" + n, true);
+        if(p.empty()) p = resolveFileAny("npcs/" + n, true);
+        if(p.empty()) p = resolveFileAny("scripts/" + n, true);
+        if(p.empty()) p = resolveFileAny("scripts/npcs/" + n, true);
         if(p.empty()) p = resolveFileAny("sound/" + n, true);
         if(p.empty()) p = resolveFileAny("sounds/" + n, true);
+        if(p.empty())
+        {
+            auto sl = n.find_last_of('/');
+            if(sl != std::string::npos)
+            {
+                std::string bn = n.substr(sl + 1);
+                p = resolveFileAny(bn, true);
+                if(p.empty()) p = resolveFileAny("sound/" + bn, true);
+                if(p.empty()) p = resolveFileAny("sounds/" + bn, true);
+                if(p.empty()) p = resolveFileAny("powerups/" + bn, true);
+                if(p.empty()) p = resolveFileAny("AI/" + bn, true);
+                if(p.empty()) p = resolveFileAny("npcs/AI/" + bn, true);
+            }
+        }
         if(!p.empty()) break;
     }
     if(p.empty())
@@ -4198,6 +4279,10 @@ colliders.BLOCK = 2
 function colliders.FILTER_COL_NPC_DEF(v) return v and not v.friendly and not v.isHidden end
 local function _colBounds(c)
     if not c or not c.x or not c.y then return nil end
+    if c.type == "circle" then
+        local rad = c.r or c.radius or 0
+        return c.x - rad, c.y - rad, rad * 2, rad * 2
+    end
     local w = c.width or (c.radius and c.radius * 2) or 0
     local h = c.height or (c.radius and c.radius * 2) or 0
     if c.type == "rect" then
@@ -4212,7 +4297,7 @@ function colliders.Box(x, y, w, h)
     return {x=x, y=y, width=w, height=h, type="box", collide=function(self, o) return colliders.collide(self, o) end}
 end
 function colliders.Circle(x, y, r)
-    return {x=x-r, y=y-r, width=r*2, height=r*2, r=r, type="circle", collide=function(self, o) return colliders.collide(self, o) end}
+    return {x=x, y=y, radius=r, r=r, type="circle", collide=function(self, o) return colliders.collide(self, o) end}
 end
 function colliders.getHitbox(o)
     return colliders.Box(o.x, o.y, o.width, o.height)
