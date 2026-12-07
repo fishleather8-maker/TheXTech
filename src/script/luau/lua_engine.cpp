@@ -629,7 +629,7 @@ static bool plrTouchesFloor(const Player_t& p)
     double feetY = numToD(p.Location.Y) + numToD(p.Location.Height);
     for(int i = 1; i <= numBlock; ++i)
     {
-        if(Block[i].Hidden || Block[i].Invis || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
+        if(Block[i].Hidden || Block[i].Invis || Block[i].Kill != 0 || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
         if((BlockIsSizable[Block[i].Type] || BlockOnlyHitspot1[Block[i].Type]) && feetY > numToD(Block[i].Location.Y) + 8.0) continue;
         if(aabbOverlap(probe, Block[i].Location)) return true;
     }
@@ -658,7 +658,7 @@ static int plrTouchesWall(const Player_t& p, int dir)
     probe.Height = dToNum(std::max(4.0, numToD(p.Location.Height) - 8.0));
     for(int i = 1; i <= numBlock; ++i)
     {
-        if(Block[i].Hidden || Block[i].Invis || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
+        if(Block[i].Hidden || Block[i].Invis || Block[i].Kill != 0 || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
         if(aabbOverlap(probe, Block[i].Location)) return 2;
     }
     return 0;
@@ -1144,14 +1144,14 @@ static int l_npc_transform(lua_State* L)
 static bool npcTouchesBlockEdge(const Location_t& loc, int side)
 {
     Location_t probe = loc;
-    if(side == 0) { probe.X = dToNum(numToD(loc.X) - 2.5); probe.Width = dToNum(2.5); probe.Y = dToNum(numToD(loc.Y) + 1.0); probe.Height = dToNum(std::max(2.0, numToD(loc.Height) - 2.0)); }
-    else if(side == 1) { probe.X = dToNum(numToD(loc.X) + numToD(loc.Width)); probe.Width = dToNum(2.5); probe.Y = dToNum(numToD(loc.Y) + 1.0); probe.Height = dToNum(std::max(2.0, numToD(loc.Height) - 2.0)); }
+    if(side == 0) { probe.X = dToNum(numToD(loc.X) - 2.5); probe.Width = dToNum(2.5); probe.Y = dToNum(numToD(loc.Y) + 3.0); probe.Height = dToNum(std::max(2.0, numToD(loc.Height) - 8.0)); }
+    else if(side == 1) { probe.X = dToNum(numToD(loc.X) + numToD(loc.Width)); probe.Width = dToNum(2.5); probe.Y = dToNum(numToD(loc.Y) + 3.0); probe.Height = dToNum(std::max(2.0, numToD(loc.Height) - 8.0)); }
     else if(side == 2) { probe.Y = dToNum(numToD(loc.Y) - 2.5); probe.Height = dToNum(2.5); probe.X = dToNum(numToD(loc.X) + 1.0); probe.Width = dToNum(std::max(2.0, numToD(loc.Width) - 2.0)); }
     else { probe.Y = dToNum(numToD(loc.Y) + numToD(loc.Height)); probe.Height = dToNum(2.5); probe.X = dToNum(numToD(loc.X) + 1.0); probe.Width = dToNum(std::max(2.0, numToD(loc.Width) - 2.0)); }
 
     for(int i = 1; i <= numBlock; ++i)
     {
-        if(Block[i].Hidden || Block[i].Invis || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
+        if(Block[i].Hidden || Block[i].Invis || Block[i].Kill != 0 || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
         int bt = Block[i].Type;
         if(!aabbOverlap(probe, Block[i].Location)) continue;
         if(BlockSlope[bt] != 0)
@@ -1163,7 +1163,7 @@ static bool npcTouchesBlockEdge(const Location_t& loc, int side)
             {
                 if(side == 1) continue;
                 if(side == 2) { if(ny >= by + bh - 3.0) return true; continue; }
-                if(side == 0) { if(nx >= bx + bw - 4.0 && ny + nh > by + 4.0) return true; continue; }
+                if(side == 0) { if(nx >= bx + bw - 1.5 && ny + nh > by + 8.0) return true; continue; }
                 double t = std::max(0.0, std::min(1.0, ((nx + nw) - bx) / bw));
                 if(ny + nh >= by + bh * (1.0 - t) - 2.5) return true;
                 continue;
@@ -1172,7 +1172,7 @@ static bool npcTouchesBlockEdge(const Location_t& loc, int side)
             {
                 if(side == 0) continue;
                 if(side == 2) { if(ny >= by + bh - 3.0) return true; continue; }
-                if(side == 1) { if(nx + nw <= bx + 4.0 && ny + nh > by + 4.0) return true; continue; }
+                if(side == 1) { if(nx + nw <= bx + 1.5 && ny + nh > by + 8.0) return true; continue; }
                 double t = std::max(0.0, std::min(1.0, (nx - bx) / bw));
                 if(ny + nh >= by + bh * t - 2.5) return true;
                 continue;
@@ -2120,7 +2120,7 @@ static int l_Block_get(lua_State* L)
     int out = 1;
     for(int i = 1; i <= numBlock; ++i)
     {
-        if(Block[i].Hidden || Block[i].Invis || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
+        if(Block[i].Hidden || Block[i].Invis || Block[i].Kill != 0 || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
         if(filterId == 0 || (int)Block[i].Type == filterId)
         {
             pushBlock(L, i);
@@ -2143,7 +2143,7 @@ static int l_Block_getIntersecting(lua_State* L)
     int out = 1;
     for(int i = 1; i <= numBlock; ++i)
     {
-        if(Block[i].Hidden || Block[i].Invis || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
+        if(Block[i].Hidden || Block[i].Invis || Block[i].Kill != 0 || (BlockNoClipping[Block[i].Type] && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type])) continue;
         if((BlockIsSizable[Block[i].Type] || BlockOnlyHitspot1[Block[i].Type]) && !BlockKills[Block[i].Type] && !BlockKills2[Block[i].Type]) continue;
         if(aabbOverlap(box, Block[i].Location))
         {
@@ -3126,6 +3126,23 @@ static int l_require(lua_State* L)
     lua_pushvalue(L, -1);
     lua_setfield(L, -3, modName.c_str());
     lua_remove(L, -2);
+    if(lua_istable(L, -1))
+    {
+        lua_getglobal(L, "_XTechSkipInitAPI");
+        bool skipInit = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        if(!skipInit)
+        {
+            lua_getfield(L, -1, "onInitAPI");
+            if(lua_isfunction(L, -1))
+            {
+                if(lua_pcall(L, 0, 0, 0) != 0)
+                    reportError(L, modName.c_str());
+            }
+            else
+                lua_pop(L, 1);
+        }
+    }
     return 1;
 }
 
@@ -4491,7 +4508,10 @@ function cp.transformWhenSmall(itemID, smallID)
 end
 
 function cp.addPowerup(name, libPath, items)
+    local _prevSkip = _XTechSkipInitAPI
+    _XTechSkipInitAPI = true
     local lib = require(libPath)
+    _XTechSkipInitAPI = _prevSkip
     if type(lib) ~= "table" then lib = {} end
     lib.name = name
     if type(items) == "table" then lib.items = items
