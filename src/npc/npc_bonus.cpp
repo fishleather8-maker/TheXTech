@@ -278,6 +278,8 @@ void TouchBonus(int A, int B)
         return;
 
 #ifdef THEXTECH_ENABLE_LUAU
+    if(LuaEngine::onCollectNPC(B, A))
+        return;
     bool _had_custom = false;
     int _custom_saved_item = 0;
     int _cb_slot = (A < 16) ? A : 0;
@@ -292,7 +294,8 @@ void TouchBonus(int A, int B)
         _bType == NPCID_LEAF_POWER || _bType == NPCID_STATUE_POWER || _bType == NPCID_HEAVY_POWER ||
         _bType == NPCID_ICE_POWER_S3 || _bType == NPCID_ICE_POWER_S4 ||
         _bType == NPCID_AQUATIC_POWER || _bType == NPCID_POLAR_POWER ||
-        _bType == NPCID_CYCLONE_POWER || _bType == NPCID_SHELL_POWER || _bType == NPCID_TINY_POWER
+        _bType == NPCID_CYCLONE_POWER || _bType == NPCID_SHELL_POWER || _bType == NPCID_TINY_POWER ||
+        (Player[A].State == 1 && (_bType == NPCID_POWER_S3 || _bType == NPCID_POWER_S1 || _bType == NPCID_POWER_S4 || _bType == NPCID_POWER_S2 || _bType == NPCID_POWER_S5))
     );
 
     if(_isTransformPowerup && !_xtech_get_custom_powerup(_cb_slot).empty())

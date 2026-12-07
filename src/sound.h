@@ -237,6 +237,9 @@ void Sound_ResolveSpatialMod(uint8_t& left, uint8_t& right, int l, int t, int r,
 // Check does sound is defined at sounds.ini
 bool HasSound(int A);
 void PlaySoundMenu(int A, int loops = 0);
+void Sound_SetLuaMuted(int id, bool muted);
+bool Sound_GetLuaMuted(int id);
+void Sound_ResetLuaMuted();
 
 #if defined(THEXTECH_ASSERTS_INGAME_MESSAGE) && !defined(THEXTECH_NO_SDL_BUILD)
 // always uses fallback sound

@@ -3938,6 +3938,14 @@ int CalcPlayerHeight(Player_t& p, bool Duck)
 
     if(p.Fairy)
         return 26;
+#ifdef THEXTECH_ENABLE_LUAU
+    if(p.Mount == 0)
+    {
+        int cw = 0, ch = 0, cdh = 0;
+        if(LuaEngine::getCustomPlayerHitbox(p, cw, ch, cdh))
+            return Duck ? cdh : ch;
+    }
+#endif
 
     if(p.Mount == 1)
     {
@@ -4018,8 +4026,14 @@ void SizeCheck(Player_t &p)
     }
     else
     {
-        if(p.Location.Width != Physics.PlayerWidth[p.Character][p.State])
-            p.Location.set_width_center(Physics.PlayerWidth[p.Character][p.State]);
+        int targetW = Physics.PlayerWidth[p.Character][p.State];
+#ifdef THEXTECH_ENABLE_LUAU
+        int cw = 0, ch = 0, cdh = 0;
+        if(p.Mount == 0 && LuaEngine::getCustomPlayerHitbox(p, cw, ch, cdh))
+            targetW = cw;
+#endif
+        if(p.Location.Width != targetW)
+            p.Location.set_width_center(targetW);
     }
 }
 
@@ -5167,7 +5181,11 @@ void PlayerGrabCode(const int A, bool DontResetGrabTime)
     num_t lyrY = 0;
     auto &p = Player[A];
 
-    if(p.StandingOnNPC != 0 && p.HoldingNPC == 0)
+    bool _canGrabTop = true;
+#ifdef THEXTECH_ENABLE_LUAU
+    _canGrabTop = LuaEngine::canGrabTop();
+#endif
+    if(_canGrabTop && p.StandingOnNPC != 0 && p.HoldingNPC == 0)
     {
         if(NPC[p.StandingOnNPC]->GrabFromTop)
         {

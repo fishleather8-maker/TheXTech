@@ -24,6 +24,12 @@ namespace LuaEngine
     void onNpcSwapped(int dstIdx, int srcIdx);
     bool onPlayerHurt(int plrIdx);
     bool hasCustomPowerup(int plrIdx, const char* name);
+    bool getCustomPlayerHitbox(const struct Player_t& p, int& w, int& h, int& dh);
+    bool canGrabSide();
+    bool canGrabTop();
+    bool canGrabShell();
+    bool onCollectNPC(int npcIdx, int plrIdx);
+    bool onBlockHit(int blkIdx, bool fromAbove, int plrIdx);
     void onPreDrawPlayer(Player_t& p, int Z);
     bool onPlayerLavaHarm(int plrIdx);
     bool isWeakLava();

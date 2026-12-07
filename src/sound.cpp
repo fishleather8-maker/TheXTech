@@ -115,6 +115,10 @@ const AudioDefaults_t g_audioDefaults =
 
 static Mix_Music *g_curMusic = nullptr;
 bool g_mixerLoaded = false;
+static bool s_luaMutedSfx[128] = {};
+void Sound_SetLuaMuted(int id, bool muted) { if(id >= 1 && id < 128) s_luaMutedSfx[id] = muted; }
+bool Sound_GetLuaMuted(int id) { return (id >= 1 && id < 128) ? s_luaMutedSfx[id] : false; }
+void Sound_ResetLuaMuted() { for(int i = 0; i < 128; ++i) s_luaMutedSfx[i] = false; }
 
 //! most recent argument to StartMusic. Could be a world map music ID or a section index.
 static constexpr int s_null_music = -5;
@@ -1527,6 +1531,8 @@ void PlaySound(int A, int loops, int volume)
 {
     if(!g_mixerLoaded)
         return;
+    if(A >= 1 && A < 128 && s_luaMutedSfx[A])
+        return;
 
     if(g_totalSounds == 0)
     {
@@ -1560,6 +1566,8 @@ void PlaySound(int A, int loops, int volume)
 void PlaySoundSpatial(int A, int l, int t, int r, int b, int loops, int volume)
 {
     if(!g_mixerLoaded)
+        return;
+    if(A >= 1 && A < 128 && s_luaMutedSfx[A])
         return;
 
     if(GameMenu || GameOutro) // || A == 26 || A == 27 || A == 29)

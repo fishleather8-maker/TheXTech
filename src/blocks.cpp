@@ -26,6 +26,9 @@
 #include "globals.h"
 #include "frame_timer.h"
 #include "blocks.h"
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include "sound.h"
 #include "graphics.h"
 #include "effect.h"
@@ -147,6 +150,10 @@ void BlockHit(int A, bool HitDown, int whatPlayer)
     // Location_t tempLocation;
 
     auto &b = Block[A];
+#ifdef THEXTECH_ENABLE_LUAU
+    if(LuaEngine::onBlockHit(A, HitDown, whatPlayer))
+        return;
+#endif
 
     if(BattleMode && b.RespawnDelay_ScreensLeft == 0)
         b.RespawnDelay_ScreensLeft = 1;

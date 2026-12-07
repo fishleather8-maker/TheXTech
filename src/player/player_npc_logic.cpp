@@ -22,6 +22,8 @@
 
 #ifdef THEXTECH_ENABLE_LUAU
 #include "script/luau/lua_engine.h"
+#else
+namespace LuaEngine { inline bool canGrabSide() { return true; } inline bool canGrabTop() { return true; } inline bool canGrabShell() { return true; } }
 #endif
 #include "player.h"
 #include "npc.h"
@@ -535,7 +537,7 @@ void PlayerNPCLogic(int A, bool& tempSpring, bool& tempShell, int& MessageNPC, c
 
                                     continue;
                                 }
-                                else if(NPC[B]->IsAShell && NPC[B].Location.SpeedX == 0 && Player[A].HoldingNPC == 0 && Player[A].Controls.Run && !g_config.no_shell_grab_top)
+                                else if(NPC[B]->IsAShell && NPC[B].Location.SpeedX == 0 && Player[A].HoldingNPC == 0 && Player[A].Controls.Run && !g_config.no_shell_grab_top && LuaEngine::canGrabTop() && LuaEngine::canGrabShell())
                                 {
                                     // grab turtle shells
                                     //if(nPlay.Online == false || nPlay.MySlot + 1 == A)
@@ -646,7 +648,7 @@ void PlayerNPCLogic(int A, bool& tempSpring, bool& tempShell, int& MessageNPC, c
                                         {
                                             // don't grab active slide blocks
                                         }
-                                        else if(Player[A].HoldingNPC == 0)
+                                        else if(Player[A].HoldingNPC == 0 && LuaEngine::canGrabSide())
                                         {
                                             if(!NPC[B]->IsAShell || Player[A].Character >= 3)
                                             {
@@ -675,7 +677,7 @@ void PlayerNPCLogic(int A, bool& tempSpring, bool& tempShell, int& MessageNPC, c
                                     NPCHit(B, 3, B);
                                 else if(NPC[B].Location.SpeedX == 0 && NPC[B].Location.SpeedY >= 0) // Shell is not moving
                                 {
-                                    if(((Player[A].Controls.Run && Player[A].HoldingNPC == 0) || Player[A].HoldingNPC == B) && NPC[B].CantHurtPlayer != A) // Grab the shell
+                                    if(((Player[A].Controls.Run && Player[A].HoldingNPC == 0 && LuaEngine::canGrabSide() && LuaEngine::canGrabShell()) || Player[A].HoldingNPC == B) && NPC[B].CantHurtPlayer != A) // Grab the shell
                                     {
                                         if(Player[A].Character >= 3)
                                             PlaySoundSpatial(SFX_Grab, Player[A].Location);
