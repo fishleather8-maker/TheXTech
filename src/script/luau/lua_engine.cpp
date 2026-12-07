@@ -2772,7 +2772,8 @@ static int l_require(lua_State* L)
                          modName == "ext/easing" || modName == "easing" ||
                          modName == "npcs/AI/starman" ||
                          modName == "npcs/ai/starcoin" || modName == "npcs/AI/starcoin" ||
-                         modName == "playerManager" || modName == "npcs/AI/goalTape");
+                         modName == "playerManager" || modName == "npcs/AI/goalTape" ||
+                         modName == "blocks/ai/clearpipe" || modName == "blocks/AI/clearpipe");
 
     lua_getfield(L, LUA_REGISTRYINDEX, "_XTechLoaded");
     if(lua_isnil(L, -1))
@@ -4033,6 +4034,19 @@ function cp.getPowerupByName(name)
 end
 
 local _cpEnabledFor = {}
+cp._blacklist = cp._blacklist or {}
+function cp.blacklistCharacter(charId, name)
+    if charId and name then
+        cp._blacklist[charId] = cp._blacklist[charId] or {}
+        cp._blacklist[charId][name] = true
+    end
+end
+function cp.unblacklistCharacter(charId, name)
+    if charId and name and cp._blacklist[charId] then
+        cp._blacklist[charId][name] = nil
+    end
+end
+
 function cp.setPowerup(name, p, silent)
     p = p or player
     if not p then return end
@@ -4223,6 +4237,8 @@ function _XTechPowerupsTick()
             end
             if type(lib.iniFiles) == "table" then
                 p.customPowerupIni = cp._resolveIni(lib, p.character)
+            else
+                p.customPowerupIni = 0
             end
             -- Auto-clean dead/despawned projectiles so throwing NEVER gets stuck!
             if p.data and p.data.boomerangFlower and type(p.data.boomerangFlower.thrownBoomerangs) == "table" then
@@ -4353,6 +4369,8 @@ local mods = {
         getBaseID = function(c) return c or 1 end
     },
     ["npcs/AI/goalTape"] = { playerInfo = {} },
+    ["blocks/ai/clearpipe"] = { registerNPC = function(id) if NPC.config[id] then NPC.config[id].useclearpipe = true end end, unregisterNPC = function(id) if NPC.config[id] then NPC.config[id].useclearpipe = false end end, registerPipe = function() end },
+    ["blocks/AI/clearpipe"] = { registerNPC = function(id) if NPC.config[id] then NPC.config[id].useclearpipe = true end end, unregisterNPC = function(id) if NPC.config[id] then NPC.config[id].useclearpipe = false end end, registerPipe = function() end },
     ["npcs/AI/starman"] = { ignore = {} },
     ["npcs/ai/starcoin"] = { collect = function() end },
     ["npcs/AI/starcoin"] = { collect = function() end },
