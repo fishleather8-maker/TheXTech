@@ -2582,21 +2582,28 @@ static int l_Effect_spawn(lua_State* L)
         if(!pngPath.empty())
         {
             int frames = 1, framespeed = 4, variants = 1, lifetime = 0, xOff = 0, yOff = 0;
+            bool hasFrames = false, isFireballAI = false;
+            double prio = -5.0;
             std::string txtPath = resolveFileAny("effect-" + std::to_string(id) + ".txt", true);
             if(!txtPath.empty())
             {
                 if(FILE* fp = std::fopen(txtPath.c_str(), "r"))
                 {
                     char line[256];
+                    char sval[128];
+                    double dval = 0.0;
                     while(std::fgets(line, sizeof(line), fp))
                     {
                         int val = 0;
-                        if(std::sscanf(line, " frames = %d", &val) == 1 && val >= 1) frames = val;
+                        if(std::sscanf(line, " frames = %d", &val) == 1 && val >= 1) { frames = val; hasFrames = true; }
                         else if(std::sscanf(line, " framespeed = %d", &val) == 1 && val >= 1) framespeed = val;
                         else if(std::sscanf(line, " variants = %d", &val) == 1 && val >= 1) variants = val;
                         else if(std::sscanf(line, " lifetime = %d", &val) == 1 && val >= 1) lifetime = val;
                         else if(std::sscanf(line, " xOffset = %d", &val) == 1) xOff = val;
                         else if(std::sscanf(line, " yOffset = %d", &val) == 1) yOff = val;
+                        else if(std::sscanf(line, " import = %127s", sval) == 1) { if(std::strstr(sval, "AI_FIREBALL")) isFireballAI = true; }
+                        else if(std::sscanf(line, " priority = %lf", &dval) == 1) prio = dval;
+                        else if(std::sscanf(line, " priority = %127s", sval) == 1) { if(std::strstr(sval, "BACKGROUND")) prio = -65.0; else if(std::strstr(sval, "FOREGROUND")) prio = -1.0; }
                     }
                     std::fclose(fp);
                 }
@@ -2610,7 +2617,10 @@ static int l_Effect_spawn(lua_State* L)
                 lua_pushinteger(L, id); lua_pushnumber(L, x + xOff); lua_pushnumber(L, y + yOff);
                 lua_pushinteger(L, frames); lua_pushinteger(L, framespeed); lua_pushboolean(L, centered ? 1 : 0);
                 lua_pushinteger(L, variants); lua_pushinteger(L, variant);
-                if(lua_pcall(L, 8, 0, 0) != 0) lua_pop(L, 1);
+                lua_pushnumber(L, prio); lua_pushboolean(L, isFireballAI ? 1 : 0); lua_pushboolean(L, hasFrames ? 1 : 0);
+                if(lua_pcall(L, 11, 1, 0) != 0) lua_pop(L, 1);
+                else if(lua_istable(L, -1)) return 1;
+                else lua_pop(L, 1);
                 lua_newtable(L);
                 lua_pushnumber(L, x); lua_setfield(L, -2, "x");
                 lua_pushnumber(L, y); lua_setfield(L, -2, "y");
@@ -2930,7 +2940,7 @@ static int l_require(lua_State* L)
                          modName == "npcs/AI/starman" ||
                          modName == "npcs/ai/starcoin" || modName == "npcs/AI/starcoin" ||
                          modName == "playerManager" || modName == "npcs/AI/goalTape" ||
-                         modName == "blocks/ai/clearpipe" || modName == "blocks/AI/clearpipe");
+                         modName == "blocks/ai/clearpipe" || modName == "blocks/AI/clearpipe" || modName == "npcs/AI/clearpipeNPC" || modName == "npcs/ai/clearpipeNPC");
 
     lua_getfield(L, LUA_REGISTRYINDEX, "_XTechLoaded");
     if(lua_isnil(L, -1))
@@ -4064,24 +4074,49 @@ end
 local _XTechNpcDeathEffects = {}
 _XTechCustomEffects = _XTechCustomEffects or {}
 local _customEffImgCache = {}
-function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variants, variant)
+function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variants, variant, prio, isFireballAI, hasFrames)
     local img = _customEffImgCache[id]
     if not img then
         img = Graphics.loadImageResolved("effect-" .. tostring(id) .. ".png")
-        if type(img) ~= "table" or (img.id or 0) == 0 then return end
+        if type(img) ~= "table" or (img.id or 0) == 0 then return nil end
         _customEffImgCache[id] = img
     end
-    frames = math.max(1, frames or 1)
-    framespeed = math.max(1, framespeed or 4)
     variants = math.max(1, variants or 1)
     variant = math.max(1, math.min(variants, variant or 1))
     local fw = img.width or 32
+    if isFireballAI and not hasFrames then
+        frames = math.max(1, math.floor((img.height or fw) / (math.max(1, fw) * variants)))
+        if frames == 1 then framespeed = 14 end
+    end
+    frames = math.max(1, frames or 1)
+    framespeed = math.max(1, framespeed or 4)
     local fh = math.floor((img.height or 32) / (frames * variants))
-    table.insert(_XTechCustomEffects, { img = img, x = centered and (x - fw * 0.5) or x, y = centered and (y - fh * 0.5) or y, fw = fw, fh = fh, frames = frames, framespeed = framespeed, rowOffset = (variant - 1) * frames, frame = 0, timer = 0 })
+    local eff = {
+        img = img,
+        x = centered and (x - fw * 0.5) or x,
+        y = centered and (y - fh * 0.5) or y,
+        width = fw,
+        height = fh,
+        speedX = 0,
+        speedY = 0,
+        fw = fw,
+        fh = fh,
+        frames = frames,
+        framespeed = framespeed,
+        rowOffset = (variant - 1) * frames,
+        frame = 0,
+        timer = 0,
+        priority = prio or -5,
+        fireballAI = isFireballAI
+    }
+    table.insert(_XTechCustomEffects, eff)
+    return eff
 end
 function _XTechTickCustomEffects()
     for i = #_XTechCustomEffects, 1, -1 do
         local e = _XTechCustomEffects[i]
+        e.x = e.x + (e.speedX or 0)
+        e.y = e.y + (e.speedY or 0)
         e.timer = e.timer + 1
         if e.timer >= e.framespeed then
             e.timer = 0; e.frame = e.frame + 1
@@ -4091,7 +4126,11 @@ function _XTechTickCustomEffects()
 end
 function _XTechDrawCustomEffects()
     for _, e in ipairs(_XTechCustomEffects) do
-        Graphics.drawBox{ texture = e.img, x = e.x, y = e.y, sourceX = 0, sourceY = ((e.rowOffset or 0) + e.frame) * e.fh, sourceWidth = e.fw, sourceHeight = e.fh, width = e.fw, height = e.fh, sceneCoords = true, priority = -5 }
+        local col = nil
+        if e.fireballAI and e.frames == 1 then
+            col = Color.white .. math.max(0, 1 - (e.timer / math.max(1, e.framespeed)))
+        end
+        Graphics.drawBox{ texture = e.img, x = e.x, y = e.y, sourceX = 0, sourceY = ((e.rowOffset or 0) + e.frame) * e.fh, sourceWidth = e.fw, sourceHeight = e.fh, width = e.fw, height = e.fh, sceneCoords = true, priority = e.priority or -5, color = col }
     end
 end
 function npcManager.registerHarmTypes(id, harmTypes, effectMap)
@@ -4137,6 +4176,21 @@ function npcutils.applyLayerMovement(v) end
 function npcutils.drawNPC(v, args) end
 function npcutils.hideLayer(name) end
 function npcutils.hideNPC(v) if v then v.animationFrame = -999 end end
+function npcutils.getFrameByFramestyle(v, args)
+    args = args or {}
+    local cfg = v and NPC.config[v.id] or {}
+    local framestyle = args.framestyle or cfg.framestyle or 0
+    local frames = args.frames or cfg.frames or 1
+    local frame = args.frame or (v and v.animationFrame) or 0
+    local dir = args.direction or (v and v.direction) or -1
+    if framestyle == 1 and dir == 1 then
+        frame = frame + frames
+    elseif framestyle == 2 then
+        if dir == 1 then frame = frame + frames end
+        if v and (v.heldIndex or 0) > 0 then frame = frame + frames * 2 end
+    end
+    return frame
+end
 
 local colliders = {}
 colliders.NPC = 1
@@ -4206,6 +4260,14 @@ function colliders.getColliding(args)
                or (cfg and (cfg.isbonus == true or cfg.powerup == true or cfg.iscoin == true)) then
                 ok = false
             end
+        end
+        if ok and args.a.type == "circle" then
+            local cx = bx + bw * 0.5
+            local cy = by + bh * 0.5
+            local rad = args.a.r or args.a.radius or (bw * 0.5)
+            local nx = math.max(obj.x, math.min(cx, obj.x + obj.width))
+            local ny = math.max(obj.y, math.min(cy, obj.y + obj.height))
+            if ((cx - nx)^2 + (cy - ny)^2) > (rad * rad) then ok = false end
         end
         if ok and (not args.filter or args.filter(obj)) then
             table.insert(out, obj)
@@ -4607,6 +4669,8 @@ local mods = {
     ["npcs/AI/goalTape"] = { playerInfo = {} },
     ["blocks/ai/clearpipe"] = { registerNPC = function(id) if NPC.config[id] then NPC.config[id].useclearpipe = true end end, unregisterNPC = function(id) if NPC.config[id] then NPC.config[id].useclearpipe = false end end, registerPipe = function() end },
     ["blocks/AI/clearpipe"] = { registerNPC = function(id) if NPC.config[id] then NPC.config[id].useclearpipe = true end end, unregisterNPC = function(id) if NPC.config[id] then NPC.config[id].useclearpipe = false end end, registerPipe = function() end },
+    ["npcs/AI/clearpipeNPC"] = { onTickFunctions = {}, onDrawFunctions = {} },
+    ["npcs/ai/clearpipeNPC"] = { onTickFunctions = {}, onDrawFunctions = {} },
     ["npcs/AI/starman"] = { ignore = {} },
     ["npcs/ai/starcoin"] = { collect = function() end },
     ["npcs/AI/starcoin"] = { collect = function() end },
