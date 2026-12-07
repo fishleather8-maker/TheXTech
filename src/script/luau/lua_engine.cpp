@@ -723,7 +723,15 @@ static int l_plr_mem(lua_State* L)
     case 0x13C: if(isSet) p.Dead = (inVal != 0); return retVal(p.Dead ? 1 : 0);
     case 0x13E: if(isSet) p.TimeToLive = (vbint_t)inVal; return retVal(p.TimeToLive);
     case 0x140: if(isSet) p.Immune = (vbint_t)inVal; return retVal(p.Immune);
-    case 0x154: if(isSet) p.HoldingNPC = (vbint_t)inVal; return retVal(p.HoldingNPC);
+    case 0x154:
+        if(isSet)
+        {
+            int hv = (int)inVal;
+            if(hv > 1 && (hv > numNPCs || NPC[hv].HoldingPlayer != u->idx) && (hv - 1) <= numNPCs && NPC[hv - 1].HoldingPlayer == u->idx)
+                hv -= 1;
+            p.HoldingNPC = (vbint_t)hv;
+        }
+        return retVal(p.HoldingNPC);
     case 0x158: if(isSet) p.HeldBonus = NPCID((int)inVal); return retVal((int)p.HeldBonus);
     case 0x15A: if(isSet) p.Section = (vbint_t)inVal; return retVal(p.Section);
     case 0x160: if(isSet) p.FireBallCD = (vbint_t)inVal; return retVal(p.FireBallCD);
@@ -1370,6 +1378,7 @@ static int l_npc_index(lua_State* L)
     else if(strcmp(k, "noblockcollision") == 0) lua_pushboolean(L, NPCTraits[(int)n.Type].NoClipping);
     else if(strcmp(k, "forcedState") == 0) lua_pushinteger(L, (int)n.Effect);
     else if(strcmp(k, "layerName") == 0) lua_pushstring(L, "");
+    else if(strcmp(k, "underwater") == 0) lua_pushboolean(L, n.Wet > 0);
     else if(strcmp(k, "data") == 0)
     {
         if(s_npcDataRef[rIdx] == XTECH_NOREF)
@@ -2067,6 +2076,8 @@ static int l_NPC_config(lua_State* L)
     getBool("playerblock", [&](bool v){ t.MovesPlayer = v; });
     getBool("npcblock", [&](bool v){ t.IsABlock = v; });
     getBool("grabbable", [&](bool v){ t.IsGrabbable = v; });
+    getBool("grabside", [&](bool v){ t.IsGrabbable = v; });
+    getBool("grabtop", [&](bool v){ t.GrabFromTop = v; });
     getBool("turnsatcliffs", [&](bool v){ t.TurnsAtCliffs = v; });
     getBool("cliffturn", [&](bool v){ t.TurnsAtCliffs = v; });
     return 0;
@@ -3015,6 +3026,7 @@ static int l_require(lua_State* L)
     }
 
     bool forceBuiltin = (modName == "customPowerups" || modName == "customPowerup" ||
+                         modName == "vectr" || modName == "npcs/ai/smallswitch" || modName == "npcs/AI/smallswitch" ||
                          modName == "npcManager" || modName == "colliders" ||
                          modName == "routine" || modName == "vector" ||
                          modName == "ext/easing" || modName == "easing" ||
@@ -3368,6 +3380,20 @@ static void registerAPI(lua_State* L)
     }
     for(int id = 1378; id <= 1385; ++id) { lua_pushboolean(L, 1); lua_rawseti(L, -2, id); }
     lua_setglobal(L, "_XTechSlopeSet");
+
+    lua_newtable(L);
+    for(int id = 1; id <= maxBlockType; ++id)
+    {
+        if(BlockIsSizable[id] || BlockOnlyHitspot1[id]) { lua_pushboolean(L, 1); lua_rawseti(L, -2, id); }
+    }
+    lua_setglobal(L, "_XTechSemisolidSet");
+
+    lua_newtable(L);
+    for(int id = 1; id <= maxNPCType; ++id)
+    {
+        if(NPCTraits[id].IsABonus) { lua_pushboolean(L, 1); lua_rawseti(L, -2, id); }
+    }
+    lua_setglobal(L, "_XTechBonusNpcSet");
 
     lua_pushcfunction(L, l_require, "require");
     lua_setglobal(L, "require");
@@ -3805,6 +3831,13 @@ NPC.POWERUP_MAP = setmetatable({}, { __index = function(_, id)
     if cp and ((cp._npcToPowerup and cp._npcToPowerup[id]) or (cp._itemToPowerup and cp._itemToPowerup[id])) then return true end
     return false
 end })
+NPC.SWITCH_MAP = table.map{32, 238, 451, 452, 453, 454, 606, 607}
+NPC.COLLECTIBLE_MAP = setmetatable({}, { __index = function(_, id)
+    if NPC.POWERUP_MAP[id] or _vanillaCoins[id] or (_XTechBonusNpcSet and _XTechBonusNpcSet[id]) then return true end
+    local c = _npcCfgStore[id]
+    if c and (c.iscoin == true or c.isbonus == true or c.isinteractable == true) then return true end
+    return false
+end })
 
 local _SpriteMT = {}
 _SpriteMT.__index = _SpriteMT
@@ -4054,6 +4087,9 @@ if KEYS_RELEASED == nil then KEYS_RELEASED = 0 end
 Block.SLOPE_MAP = _XTechSlopeSet or table.map{299,300,301,302,305,306,307,308,309,310,311,312,313,314,315,316,317,318,319,321,324,325,326,327,328,329,332,333,334,335,340,341,342,343,357,358,359,360,361,362,363,364,365,366,367,368,472,474,476,479,480,482,485,486,1378,1379,1380,1381,1382,1383,1384,1385}
 Block.MEGA_SMASH_MAP = table.map{4, 60, 90, 186, 188, 226, 293, 457, 526, 668, 669, 721}
 Block.MEGA_STURDY_MAP = Block.MEGA_STURDY_MAP or table.map{668, 669}
+Block.PLAYER_MAP = table.map{622, 623, 624, 625, 631, 639, 641, 643, 645, 647, 649, 651, 653, 655, 657, 659, 661, 663}
+Block.SEMISOLID_MAP = _XTechSemisolidSet or {}
+Block.MEGA_HIT_MAP = setmetatable({}, { __index = function(_, id) local c = Block.config[id]; return (c and c.bumpable == true) or false end })
 Block.SLOPE_LR_FLOOR_MAP = {}
 Block.SLOPE_RL_FLOOR_MAP = {}
 if _XTechFloorSlope then
@@ -4069,7 +4105,7 @@ end
 
 
 
-_XTechGlobalEvents = { onStart={}, onTick={}, onTickEnd={}, onCameraUpdate={}, onDraw={}, onCameraDraw={}, onPlayerHurt={}, onPlayerHarm={}, onExit={}, onNPCHarm={}, onNPCKill={}, onPostNPCKill={}, onPostNPCCollect={}, onNPCCollect={}, onBlockHit={}, onNPCTransform={} }
+_XTechGlobalEvents = { onStart={}, onTick={}, onTickEnd={}, onInputUpdate={}, onCameraUpdate={}, onDraw={}, onCameraDraw={}, onPlayerHurt={}, onPlayerHarm={}, onExit={}, onNPCHarm={}, onNPCKill={}, onPostNPCKill={}, onPostNPCCollect={}, onNPCCollect={}, onBlockHit={}, onNPCTransform={} }
 function registerEvent(tbl, evt, fnName)
     if type(tbl) ~= "table" or not evt then return end
     local f = tbl[fnName or evt]
@@ -4335,6 +4371,20 @@ function colliders.bounce(a, b)
     local isSpin = false
     if a.mem then isSpin = (a:mem(0x50, 6) == true) end
     return (col and fromAbove), isSpin
+end
+function colliders.slash(p, o)
+    if not p or not o or p.character ~= 5 then return false end
+    local sp = p:mem(0x14, 2) or 0
+    if sp <= 0 then return false end
+    local sx = (p.direction == 1) and (p.x + p.width) or (p.x - 32)
+    return colliders.collide(colliders.Box(sx, p.y, 32, p.height), o)
+end
+function colliders.downSlash(p, o)
+    if not p or not o or p.character ~= 5 then return false end
+    if p:mem(0x14, 2) == 0 and not p.isOnGround() and p.keys.down then
+        return colliders.collide(colliders.Box(p.x, p.y + p.height, p.width, 20), o)
+    end
+    return false
 end
 function colliders.getColliding(args)
     local out = {}
@@ -4764,6 +4814,10 @@ local mods = {
     ["customPowerup"] = cp,
     ["routine"] = Routine,
     ["vector"] = vector,
+    ["vectr"] = vector,
+    ["npcs/ai/smallswitch"] = { press = function(v) if v and v.isValid then v:harm(1) end end, pressSwitch = function(v) if v and v.isValid then v:harm(1) end end },
+    ["npcs/AI/smallswitch"] = { press = function(v) if v and v.isValid then v:harm(1) end end, pressSwitch = function(v) if v and v.isValid then v:harm(1) end end },
+    ["playerstun"] = { stunPlayer = function() end, isStunned = function() return false end },
     ["ext/easing"] = easing,
     ["easing"] = easing,
     ["playerManager"] = {
@@ -5294,6 +5348,7 @@ void onTick()
     }
 
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i) s_prevFireCD[i] = Player[i].FireBallCD;
+    dispatchGlobalEvent("onInputUpdate");
     dispatchGlobalEvent("onTick");
     callGlobalVoid("onTick");
 }

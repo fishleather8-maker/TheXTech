@@ -589,7 +589,7 @@ void PowerUps(const int A)
         }
         // Fire Mario / Luigi code ---- FIRE FLOWER ACTION BALLS OF DOOM
         // State-dependent moment!
-        else if(p.State == 3 || p.State == 7 || p.State == PLR_STATE_POLAR)
+        else if((p.State == 3 || p.State == 7 || p.State == PLR_STATE_POLAR) && !LuaEngine::hasCustomPowerup(A, "builderSuit"))
         {
             if(p.FireBallCD <= 0)
             {
