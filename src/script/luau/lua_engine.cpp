@@ -692,6 +692,7 @@ static int l_plr_mem(lua_State* L)
     case 0x36: if(isSet) p.Wet = (inVal != 0) ? 2 : 0; return retVal(p.Wet > 0 ? 1 : 0);
     case 0x38: if(isSet) p.WetFrame = (inVal != 0); return retVal(p.WetFrame ? 1 : 0);
     case 0x40: if(isSet) p.FlyCount = (vbint_t)inVal; return retVal(p.FlyCount);
+    case 0x66: if(isSet) { p.YoshiBlue = (inVal != 0); if(p.Mount == 3) p.CanFly2 = p.YoshiBlue; } return retVal(p.YoshiBlue ? 1 : 0);
     case 0x54: return retVal(p.Direction);
     case 0x10E: return retVal(p.MountOffsetY);
     case 0x118: if(isSet && inVal > 0) { s_shootAnimTimer[slot] = 14; p.FireBallCD2 = 14; } return retVal(s_shootAnimTimer[slot] > 0 ? 110 : 0);
@@ -728,6 +729,9 @@ static int l_plr_mem(lua_State* L)
     case 0x160: if(isSet) p.FireBallCD = (vbint_t)inVal; return retVal(p.FireBallCD);
     case 0x162: if(isSet) p.FireBallCD2 = (vbint_t)inVal; return retVal(p.FireBallCD2);
     case 0x164: if(isSet) p.TailCount = (vbint_t)inVal; return retVal(p.TailCount);
+    case 0x16C: if(isSet) p.CanFly = (inVal != 0); return retVal(p.CanFly ? 1 : 0);
+    case 0x16E: if(isSet) { p.CanFly2 = (inVal != 0); if(p.CanFly2 && p.Frame == 4 && p.Character != 5) p.Frame = 19; } return retVal(p.CanFly2 ? 1 : 0);
+    case 0x170: if(isSet) p.FlyCount = (vbint_t)inVal; return retVal(p.FlyCount);
     case 0x176: if(isSet) p.StandingOnNPC = (vbint_t)inVal; return retVal(p.StandingOnNPC);
     default:
         if(isSet) s_plrMemExtra[slot][off] = inVal;
@@ -942,7 +946,13 @@ static int l_plr_index(lua_State* L)
     else if(strcmp(k, "invincibility") == 0) lua_pushinteger(L, (int)p.InvincibilityTime);
     else if(strcmp(k, "dead") == 0) lua_pushboolean(L, p.Dead);
     else if(strcmp(k, "deathTimer") == 0) lua_pushinteger(L, (int)p.TimeToLive);
-    else if(strcmp(k, "forcedState") == 0) lua_pushinteger(L, (int)p.Effect);
+    else if(strcmp(k, "forcedState") == 0)
+    {
+        int fs = (int)p.Effect;
+        if(fs == (PLREFF_TURN_TO_STATE + 4) || fs == (PLREFF_GROW_TO_STATE + 4) || fs == (PLREFF_STATE_TO_BIG + 4))
+            fs = 5;
+        lua_pushinteger(L, fs);
+    }
     else if(strcmp(k, "forcedTimer") == 0) lua_pushinteger(L, (int)p.Effect2);
     else if(strcmp(k, "climbing") == 0) lua_pushboolean(L, p.Vine > 0);
     else if(strcmp(k, "inLaunchBarrel") == 0 || strcmp(k, "inClearPipe") == 0) lua_pushboolean(L, 0);
@@ -1035,7 +1045,12 @@ static int l_plr_newindex(lua_State* L)
     else if(strcmp(k, "frame") == 0) { int fr = (int)lua_tointeger(L, 3); p.Frame = (vbint_t)fr; if(fr >= 50 || fr <= -50) s_hideNextDraw[slot] = 2; }
     else if(strcmp(k, "immune") == 0) p.Immune = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "invincibility") == 0) p.InvincibilityTime = (vbint_t)lua_tointeger(L, 3);
-    else if(strcmp(k, "forcedState") == 0) p.Effect = static_cast<decltype(p.Effect)>((int)lua_tointeger(L, 3));
+    else if(strcmp(k, "forcedState") == 0)
+    {
+        int fs = (int)lua_tointeger(L, 3);
+        if(fs == 5) fs = PLREFF_TURN_TO_STATE + 4;
+        p.Effect = static_cast<decltype(p.Effect)>(fs);
+    }
     else if(strcmp(k, "forcedTimer") == 0) p.Effect2 = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "ducking") == 0) p.Duck = lua_toboolean(L, 3) != 0;
     else if(strcmp(k, "rolling") == 0) p.Rolling = lua_toboolean(L, 3) != 0;
@@ -1992,6 +2007,7 @@ static int l_NPC_config(lua_State* L)
     getBool("isinteractable", [&](bool v){ cb.isInteractable = v; if(v) t.WontHurt = true; });
     getBool("dontmove", [&](bool v){ cb.dontMove = v; });
     getBool("iswalker", [&](bool v){ cb.isWalker = v; });
+    getBool("isstationary", [&](bool v){ if(v) { t.Speedvar = dToNumf(0.0); cb.isWalker = false; } });
     getBool("nofireball", [&](bool v){ t.NoFireBall = v; });
     getBool("noiceball", [&](bool v){ t.NoIceBall = v; });
     getBool("foreground", [&](bool v){ t.Foreground = v; });
