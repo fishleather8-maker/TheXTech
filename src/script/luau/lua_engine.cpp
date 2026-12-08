@@ -336,27 +336,121 @@ static std::string resolveFileAny(const std::string& relPath, bool checkGlobalAs
 
 static std::unordered_map<std::string, std::string> s_luauBytecodeCache;
 
+static std::string preprocessLuauBreakFallback(const std::string& src)
+{
+    std::string out;
+    out.reserve(src.size() + 64);
+    size_t n = src.size(), i = 0;
+    auto prevNonWs = [&]() -> char {
+        for(size_t j = out.size(); j > 0; --j)
+        {
+            char c = out[j - 1];
+            if(c != ' ' && c != '\t' && c != '\r' && c != '\n') return c;
+        }
+        return 0;
+    };
+    while(i < n)
+    {
+        if(src[i] == '-' && i + 1 < n && src[i + 1] == '-')
+        {
+            if(i + 3 < n && src[i + 2] == '[' && src[i + 3] == '[')
+            {
+                size_t e = src.find("]]", i + 4);
+                size_t len = (e == std::string::npos) ? (n - i) : (e + 2 - i);
+                out.append(src, i, len); i += len; continue;
+            }
+            size_t e = src.find('\n', i);
+            size_t len = (e == std::string::npos) ? (n - i) : (e - i);
+            out.append(src, i, len); i += len; continue;
+        }
+        if(src[i] == '\'' || src[i] == '"')
+        {
+            char q = src[i]; out.push_back(q); ++i;
+            while(i < n)
+            {
+                char c = src[i++]; out.push_back(c);
+                if(c == '\\' && i < n) out.push_back(src[i++]);
+                else if(c == q) break;
+            }
+            continue;
+        }
+        if(src[i] == '[' && i + 1 < n && src[i + 1] == '[')
+        {
+            size_t e = src.find("]]", i + 2);
+            size_t len = (e == std::string::npos) ? (n - i) : (e + 2 - i);
+            out.append(src, i, len); i += len; continue;
+        }
+        if((src[i] >= 'a' && src[i] <= 'z') || (src[i] >= 'A' && src[i] <= 'Z') || src[i] == '_')
+        {
+            size_t j = i;
+            while(j < n && ((src[j] >= 'a' && src[j] <= 'z') || (src[j] >= 'A' && src[j] <= 'Z') || (src[j] >= '0' && src[j] <= '9') || src[j] == '_')) ++j;
+            if(j - i == 5 && src.compare(i, 5, "break") == 0)
+            {
+                char p = prevNonWs();
+                size_t k = j;
+                while(k < n && (src[k] == ' ' || src[k] == '\t' || src[k] == '\r' || src[k] == '\n')) ++k;
+                char nxt = (k < n) ? src[k] : 0;
+                if(p != '.' && p != ':' && nxt != '=')
+                {
+                    out.append("do break end");
+                    i = j;
+                    continue;
+                }
+            }
+            out.append(src, i, j - i);
+            i = j;
+            continue;
+        }
+        out.push_back(src[i++]);
+    }
+    return out;
+}
+
 static bool compileAndPushChunk(lua_State* L, const std::string& path, const char* chunkName)
 {
     auto it = s_luauBytecodeCache.find(path);
-    if(it == s_luauBytecodeCache.end())
+    if(it != s_luauBytecodeCache.end())
     {
-        Files::Data d = Files::load_file(path);
-        if(d.empty())
-            return false;
-        size_t bcSize = 0;
-        char* bc = luau_compile(d.c_str(), d.size(), nullptr, &bcSize);
-        if(!bc)
-            return false;
-        it = s_luauBytecodeCache.emplace(path, std::string(bc, bcSize)).first;
-        free(bc);
+        int res = luau_load(L, chunkName, it->second.data(), it->second.size(), 0);
+        if(res == 0) return true;
+        reportError(L, chunkName);
+        return false;
     }
-    int res = luau_load(L, chunkName, it->second.data(), it->second.size(), 0);
+    Files::Data d = Files::load_file(path);
+    if(d.empty())
+        return false;
+    size_t bcSize = 0;
+    char* bc = luau_compile(d.c_str(), d.size(), nullptr, &bcSize);
+    if(!bc)
+        return false;
+    std::string compiled(bc, bcSize);
+    free(bc);
+    int res = luau_load(L, chunkName, compiled.data(), compiled.size(), 0);
+    if(res != 0)
+    {
+        std::string srcStr(d.c_str(), d.size());
+        std::string fixed = preprocessLuauBreakFallback(srcStr);
+        if(fixed != srcStr)
+        {
+            size_t bcSize2 = 0;
+            char* bc2 = luau_compile(fixed.c_str(), fixed.size(), nullptr, &bcSize2);
+            if(bc2)
+            {
+                std::string compiled2(bc2, bcSize2);
+                free(bc2);
+                lua_pop(L, 1);
+                res = luau_load(L, chunkName, compiled2.data(), compiled2.size(), 0);
+                if(res == 0)
+                    compiled = std::move(compiled2);
+            }
+        }
+    }
     if(res != 0)
     {
         reportError(L, chunkName);
         return false;
     }
+    s_luauBytecodeCache.emplace(path, std::move(compiled));
     return true;
 }
 
