@@ -1329,6 +1329,9 @@ void KillPlayer(const int A)
     }
 
     p.HoldingNPC = 0;
+#ifdef THEXTECH_ENABLE_LUAU
+    LuaEngine::onPlayerKill(A);
+#endif
     if(BattleMode)
     {
         if(BattleLives[A] <= 0)

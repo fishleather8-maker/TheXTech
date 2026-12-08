@@ -1219,10 +1219,19 @@ static int l_npc_harm(lua_State* L)
     NpcHandle* u = (NpcHandle*)luaL_checkudata(L, 1, "XTechNPC");
     int rIdx = resolveNpcIdx(u);
     int reason = (lua_gettop(L) >= 2 && !lua_isnil(L, 2)) ? (int)lua_tointeger(L, 2) : 3;
+    bool explicitCulprit = (lua_gettop(L) >= 3 && !lua_isnil(L, 3));
     int defCulprit = (reason == 1 || reason == 7 || reason == 8 || reason == 10) ? 1 : 0;
-    int culprit = (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) ? (int)lua_tointeger(L, 3) : defCulprit;
-    if(rIdx >= 1 && rIdx <= numNPCs)
+    int culprit = explicitCulprit ? (int)lua_tointeger(L, 3) : defCulprit;
+    if(rIdx >= 1 && rIdx <= numNPCs && NPC[rIdx].Killed == 0)
+    {
+        NPC[0].Multiplier = 0;
+        uint8_t savedPlrMult = 0;
+        bool resetPlrMult = (!explicitCulprit && culprit >= 1 && culprit <= numPlayers);
+        if(resetPlrMult) { savedPlrMult = Player[culprit].Multiplier; Player[culprit].Multiplier = 0; }
         NPCHit(rIdx, reason, culprit);
+        NPC[0].Multiplier = 0;
+        if(resetPlrMult) Player[culprit].Multiplier = savedPlrMult;
+    }
     return 0;
 }
 
@@ -1264,9 +1273,20 @@ static int l_npc_transform(lua_State* L)
     int newId = (int)luaL_checkinteger(L, 2);
     if(rIdx >= 1 && rIdx <= numNPCs && newId >= 1 && newId <= maxNPCType)
     {
-        NPC[rIdx].Type = NPCID(newId);
-        NPC[rIdx].Location.Width = (num_t)NPCTraits[newId].TWidth;
-        NPC[rIdx].Location.Height = (num_t)NPCTraits[newId].THeight;
+        auto& n = NPC[rIdx];
+        double cx = numToD(n.Location.X) + numToD(n.Location.Width) * 0.5;
+        double bot = numToD(n.Location.Y) + numToD(n.Location.Height);
+        n.Type = NPCID(newId);
+        n.Location.Width = (num_t)NPCTraits[newId].TWidth;
+        n.Location.Height = (num_t)NPCTraits[newId].THeight;
+        n.Location.X = dToNum(cx - numToD(n.Location.Width) * 0.5);
+        n.Location.Y = dToNum(bot - numToD(n.Location.Height));
+        n.Frame = 0; n.FrameCount = 0;
+        if(n.Direction == 0) n.Direction = -1;
+        if(lua_gettop(L) >= 3 && lua_toboolean(L, 3))
+            NewEffect(EFFID_SMOKE_S3, n.Location);
+        s_npcLastType[rIdx] = newId;
+        s_npcInited[rIdx] = false;
     }
     return 0;
 }
@@ -1773,6 +1793,7 @@ static int l_blk_newindex(lua_State* L)
     else if(strcmp(k, "width") == 0) { b.Location.Width = dToNum(lua_tonumber(L, 3)); syncLayersTrees_Block(u->idx); }
     else if(strcmp(k, "height") == 0) { b.Location.Height = dToNum(lua_tonumber(L, 3)); syncLayersTrees_Block(u->idx); }
     else if(strcmp(k, "hidden") == 0 || strcmp(k, "isHidden") == 0) { b.Hidden = lua_toboolean(L, 3) != 0; syncLayersTrees_Block(u->idx); }
+    else if(strcmp(k, "contentID") == 0) b.Special = (vbint_t)lua_tointeger(L, 3);
     return 0;
 }
 
@@ -1956,8 +1977,11 @@ static int l_Player_playTransform(lua_State* L)
 
     if(onlyReserve)
     {
-        if(p.HeldBonus == 0 && itemId > 0)
+        if(itemId > 0 && (int)p.HeldBonus != itemId)
+        {
             p.HeldBonus = NPCID(itemId);
+            saveCustomPowerupsToDisk();
+        }
         return 0;
     }
 
@@ -3057,6 +3081,7 @@ static int l_Misc_resolveFile(lua_State* L)
     return 1;
 }
 static int l_Misc_inEditor(lua_State* L) { lua_pushboolean(L, 0); return 1; }
+static int l_Misc_warn(lua_State* L) { const char* m = lua_isstring(L, 1) ? lua_tostring(L, 1) : ""; pLogWarning("[Lua warn] %s", m); return 0; }
 static int l_Audio_getSfxMuted(lua_State* L) { lua_pushboolean(L, Sound_GetLuaMuted((int)lua_tointeger(L, 1)) ? 1 : 0); return 1; }
 static int l_Audio_setSfxMuted(lua_State* L) { Sound_SetLuaMuted((int)lua_tointeger(L, 1), lua_toboolean(L, 2) != 0); return 0; }
 static int l_Player_getIntersecting(lua_State* L)
@@ -3429,6 +3454,7 @@ static void registerAPI(lua_State* L)
     regFn(L, "resolveFile", l_Misc_resolveFile);
     regFn(L, "resolveGraphicsFile", l_Misc_resolveFile);
     regFn(L, "inEditor", l_Misc_inEditor);
+    regFn(L, "warn", l_Misc_warn);
     regFn(L, "givePoints", l_Misc_givePoints);
     lua_setglobal(L, "Misc");
 
@@ -3697,6 +3723,10 @@ RNG = {
         if not a then return math.random() end
         if not b then return math.random() * a end
         return a + math.random() * (b - a)
+    end,
+    randomEntry = function(tbl)
+        if type(tbl) ~= 'table' or #tbl == 0 then return nil end
+        return tbl[math.random(1, #tbl)]
     end
 }
 
@@ -3993,6 +4023,21 @@ for id = 1, 1000 do
     end
 end
 NPC.HITTABLE_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 and not _XTechNonHittableSet[id] and not _vanillaCoins[id] end })
+NPC.POWERUP = {}
+function _XTechRebuildPowerupList()
+    for i = #NPC.POWERUP, 1, -1 do NPC.POWERUP[i] = nil end
+    local seen = {}
+    local base = {9, 14, 34, 169, 170, 264, 277, 184, 185, 90, 186, 187, 302, 303, 304, 305, 306, 307}
+    for _, id in ipairs(base) do
+        if not seen[id] then seen[id] = true; table.insert(NPC.POWERUP, id) end
+    end
+    for id = 313, 1000 do
+        if id ~= 793 and id ~= 794 and not seen[id] and NPC.POWERUP_MAP[id] then
+            seen[id] = true
+            table.insert(NPC.POWERUP, id)
+        end
+    end
+end
 NPC.POWERUP_MAP = setmetatable({}, { __index = function(_, id)
     if _vanillaPowerups[id] then return true end
     local c = _npcCfgStore[id]
@@ -5234,9 +5279,9 @@ void saveCustomPowerupsToDisk()
         int ch = (int)Player[i].Character;
         if(ch >= 1 && ch <= 5)
         {
-            s_charCustomPowerup[ch] = s_sessionPowerup[i];
-            s_charCustomItemId[ch] = s_sessionItemId[i];
-            s_charState[ch] = (int)Player[i].State;
+            if(Player[i].Dead || (Player[i].State <= 1 && s_sessionPowerup[i].empty())) { s_charCustomPowerup[ch].clear(); s_charCustomItemId[ch] = 0; }
+            else { s_charCustomPowerup[ch] = s_sessionPowerup[i]; s_charCustomItemId[ch] = s_sessionItemId[i]; }
+            s_charState[ch] = Player[i].Dead ? 1 : (int)Player[i].State;
             s_charHeldBonus[ch] = (int)Player[i].HeldBonus;
         }
     }
@@ -5503,6 +5548,12 @@ void onLevelLoad()
     }
     s_statusMsg = fmt::sprintf_ne("Lua ON | luna:%s | NPCs:%d | INI:%d", lunaLoaded ? "YES" : "NO", npcScriptsLoaded, (int)s_playerCalibs.size());
     s_statusTimer = 180;
+    if(s_L)
+    {
+        lua_getglobal(s_L, "_XTechRebuildPowerupList");
+        if(lua_isfunction(s_L, -1)) { if(lua_pcall(s_L, 0, 0, 0) != 0) lua_pop(s_L, 1); }
+        else lua_pop(s_L, 1);
+    }
     s_loaded = true;
     dispatchGlobalEvent("onStart");
     callGlobalVoid("onStart");
@@ -5547,17 +5598,7 @@ void onTick()
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
     {
         if(Player[i].Dead)
-        {
-            s_sessionPowerup[i].clear();
-            s_sessionItemId[i] = 0;
-            int ch = (int)Player[i].Character;
-            if(ch >= 1 && ch <= 5) { s_charCustomPowerup[ch].clear(); s_charCustomItemId[ch] = 0; }
-            s_customPowerup[i].clear();
-            s_customPowerupTexId[i] = 0;
-        s_customPowerupIniId[i] = 0;
-        s_customPowerupItemId[i] = 0;
-            s_hideSprite[i] = false;
-        }
+            onPlayerKill(i);
     }
 
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i) s_prevFireCD[i] = Player[i].FireBallCD;
@@ -6085,6 +6126,29 @@ bool onBlockHit(int blkIdx, bool fromAbove, int plrIdx)
     lua_pop(s_L, 1);
     return cancelled;
 }
+void onPlayerKill(int plrIdx)
+{
+    if(plrIdx < 1 || plrIdx >= MAX_PLR_SLOTS) return;
+    bool hadAny = !s_sessionPowerup[plrIdx].empty() || !s_customPowerup[plrIdx].empty() || s_sessionItemId[plrIdx] != 0;
+    s_sessionPowerup[plrIdx].clear();
+    s_sessionItemId[plrIdx] = 0;
+    s_customPowerup[plrIdx].clear();
+    s_customPowerupTexId[plrIdx] = 0;
+    s_customPowerupIniId[plrIdx] = 0;
+    s_customPowerupItemId[plrIdx] = 0;
+    s_hideSprite[plrIdx] = false;
+    s_lastWatchState[plrIdx] = 1;
+    s_lastWatchCp[plrIdx].clear();
+    int ch = (int)Player[plrIdx].Character;
+    if(ch >= 1 && ch <= 5)
+    {
+        if(!s_charCustomPowerup[ch].empty() || s_charCustomItemId[ch] != 0) hadAny = true;
+        s_charCustomPowerup[ch].clear();
+        s_charCustomItemId[ch] = 0;
+        s_charState[ch] = 1;
+    }
+    if(hadAny) saveCustomPowerupsToDisk();
+}
 bool hasCustomPowerup(int plrIdx, const char* name)
 {
     if(!s_L || !name) return false;
@@ -6299,9 +6363,9 @@ void onSaveGame(const std::string& worldFilePath, int saveSlot)
         int ch = (int)Player[i].Character;
         if(ch >= 1 && ch <= 5)
         {
-            s_charCustomPowerup[ch] = s_sessionPowerup[i];
-            s_charCustomItemId[ch] = s_sessionItemId[i];
-            s_charState[ch] = (int)Player[i].State;
+            if(Player[i].Dead || (Player[i].State <= 1 && s_sessionPowerup[i].empty())) { s_charCustomPowerup[ch].clear(); s_charCustomItemId[ch] = 0; }
+            else { s_charCustomPowerup[ch] = s_sessionPowerup[i]; s_charCustomItemId[ch] = s_sessionItemId[i]; }
+            s_charState[ch] = Player[i].Dead ? 1 : (int)Player[i].State;
             s_charHeldBonus[ch] = (int)Player[i].HeldBonus;
         }
     }

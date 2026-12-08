@@ -606,7 +606,7 @@ void BlockHit(int A, bool HitDown, int whatPlayer)
                 (int)C == 759 || (int)C == 765 || (int)C == 768 || (int)C == 770 ||
                 (int)C == 800 || (int)C == 838 || (int)C == 840 || (int)C == 846 ||
                 (int)C == 848 || (int)C == 851 || (int)C == 853 || (int)C == 854 ||
-                (int)C == 861 || (int)C == 901
+                (int)C == 780 || (int)C == 788 || (int)C == 831 || (int)C == 833 || (int)C == 861 || (int)C == 871 || (int)C == 901
             );
             bool custom_player_gets_full = (whatPlayer > 0 && (Player[whatPlayer].State > 1 || Player[whatPlayer].Character == 5 || LuaEngine::hasAnyCustomPowerup(whatPlayer)));
 #endif
