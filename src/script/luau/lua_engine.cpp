@@ -971,6 +971,20 @@ static int l_plr_render(lua_State* L)
     return 0;
 }
 
+static int l_plr_collide(lua_State* LL)
+{
+    PlrHandle* pu = (PlrHandle*)luaL_checkudata(LL, 1, "XTechPlayer");
+    if(pu->idx < 1 || pu->idx > numPlayers || (!lua_istable(LL, 2) && !lua_isuserdata(LL, 2))) { lua_pushboolean(LL, 0); return 1; }
+    const Location_t& pl = Player[pu->idx].Location;
+    double px = numToD(pl.X), py = numToD(pl.Y), pw = numToD(pl.Width), ph = numToD(pl.Height);
+    lua_getfield(LL, 2, "x"); double ox = lua_isnumber(LL, -1) ? lua_tonumber(LL, -1) : 0; lua_pop(LL, 1);
+    lua_getfield(LL, 2, "y"); double oy = lua_isnumber(LL, -1) ? lua_tonumber(LL, -1) : 0; lua_pop(LL, 1);
+    lua_getfield(LL, 2, "width"); double ow = lua_isnumber(LL, -1) ? lua_tonumber(LL, -1) : 0; lua_pop(LL, 1);
+    lua_getfield(LL, 2, "height"); double oh = lua_isnumber(LL, -1) ? lua_tonumber(LL, -1) : 0; lua_pop(LL, 1);
+    lua_pushboolean(LL, (px < ox + ow && px + pw > ox && py < oy + oh && py + ph > oy) ? 1 : 0);
+    return 1;
+}
+
 static int l_plr_index(lua_State* L)
 {
     PlrHandle* u = (PlrHandle*)luaL_checkudata(L, 1, "XTechPlayer");
@@ -1004,18 +1018,7 @@ static int l_plr_index(lua_State* L)
         lua_setmetatable(LL, -2);
         return 1;
     }, "getCurrentPlayerSetting"); return 1; }
-    if(strcmp(k, "collide") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
-        PlrHandle* pu = (PlrHandle*)luaL_checkudata(LL, 1, "XTechPlayer");
-        if(pu->idx < 1 || pu->idx > numPlayers || (!lua_istable(LL, 2) && !lua_isuserdata(LL, 2))) { lua_pushboolean(LL, 0); return 1; }
-        const Location_t& pl = Player[pu->idx].Location;
-        double px = numToD(pl.X), py = numToD(pl.Y), pw = numToD(pl.Width), ph = numToD(pl.Height);
-        lua_getfield(LL, 2, "x"); double ox = lua_isnumber(LL, -1) ? lua_tonumber(LL, -1) : 0; lua_pop(LL, 1);
-        lua_getfield(LL, 2, "y"); double oy = lua_isnumber(LL, -1) ? lua_tonumber(LL, -1) : 0; lua_pop(LL, 1);
-        lua_getfield(LL, 2, "width"); double ow = lua_isnumber(LL, -1) ? lua_tonumber(LL, -1) : 0; lua_pop(LL, 1);
-        lua_getfield(LL, 2, "height"); double oh = lua_isnumber(LL, -1) ? lua_tonumber(LL, -1) : 0; lua_pop(LL, 1);
-        lua_pushboolean(LL, (px < ox + ow && px + pw > ox && py < oy + oh && py + ph > oy) ? 1 : 0);
-        return 1;
-    }, "collide"); return 1; }
+    if(strcmp(k, "collide") == 0) { lua_pushcfunction(L, l_plr_collide, "collide"); return 1; }
     if(strcmp(k, "isOnGround") == 0) { lua_pushcfunction(L, l_plr_isOnGround, "isOnGround"); return 1; }
     if(strcmp(k, "isGroundTouching") == 0) { lua_pushcfunction(L, l_plr_isOnGround, "isGroundTouching"); return 1; }
     if(strcmp(k, "isClimbing") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
