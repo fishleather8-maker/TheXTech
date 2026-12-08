@@ -455,7 +455,7 @@ static bool compileAndPushChunk(lua_State* L, const std::string& path, const cha
 }
 
 
-struct FrameOffset { int offX = 0; int offY = 0; bool valid = false; };
+struct FrameOffset { int offX = 0; int offY = 0; bool valid = false; bool duck = false; };
 struct PlayerCalib { int height = 0; int height_duck = 0; int width = 0; std::unordered_map<int, FrameOffset> frames; };
 static std::vector<PlayerCalib> s_playerCalibs;
 static int s_customPowerupIniId[MAX_PLR_SLOTS] = {};
@@ -547,6 +547,7 @@ static int loadPlayerIniCalib(const std::string& filename)
             int key = curCol * 10 + curRow;
             if(k == "offsetx" || k == "offset-x") { cal.frames[key].offX = std::atoi(v.c_str()); cal.frames[key].valid = true; }
             else if(k == "offsety" || k == "offset-y") { cal.frames[key].offY = std::atoi(v.c_str()); cal.frames[key].valid = true; }
+            else if(k == "duck") { cal.frames[key].duck = (v == "true" || v == "1" || v == "True" || v == "TRUE"); }
         }
     }
     return (int)s_playerCalibs.size();
@@ -1003,6 +1004,18 @@ static int l_plr_index(lua_State* L)
         lua_setmetatable(LL, -2);
         return 1;
     }, "getCurrentPlayerSetting"); return 1; }
+    if(strcmp(k, "collide") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
+        PlrHandle* pu = (PlrHandle*)luaL_checkudata(LL, 1, "XTechPlayer");
+        if(pu->idx < 1 || pu->idx > numPlayers || (!lua_istable(LL, 2) && !lua_isuserdata(LL, 2))) { lua_pushboolean(LL, 0); return 1; }
+        const Location_t& pl = Player[pu->idx].Location;
+        double px = numToD(pl.X), py = numToD(pl.Y), pw = numToD(pl.Width), ph = numToD(pl.Height);
+        lua_getfield(LL, 2, "x"); double ox = lua_isnumber(LL, -1) ? lua_tonumber(LL, -1) : 0; lua_pop(LL, 1);
+        lua_getfield(LL, 2, "y"); double oy = lua_isnumber(LL, -1) ? lua_tonumber(LL, -1) : 0; lua_pop(LL, 1);
+        lua_getfield(LL, 2, "width"); double ow = lua_isnumber(LL, -1) ? lua_tonumber(LL, -1) : 0; lua_pop(LL, 1);
+        lua_getfield(LL, 2, "height"); double oh = lua_isnumber(LL, -1) ? lua_tonumber(LL, -1) : 0; lua_pop(LL, 1);
+        lua_pushboolean(LL, (px < ox + ow && px + pw > ox && py < oy + oh && py + ph > oy) ? 1 : 0);
+        return 1;
+    }, "collide"); return 1; }
     if(strcmp(k, "isOnGround") == 0) { lua_pushcfunction(L, l_plr_isOnGround, "isOnGround"); return 1; }
     if(strcmp(k, "isGroundTouching") == 0) { lua_pushcfunction(L, l_plr_isOnGround, "isGroundTouching"); return 1; }
     if(strcmp(k, "isClimbing") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
@@ -3062,7 +3075,7 @@ static int l_Graphics_getPlayerRenderInfo(lua_State* L)
         if(it != cal.frames.end() && it->second.valid)
         {
             offX = -it->second.offX;
-            int frameH = p.Duck ? (cal.height_duck > 0 ? cal.height_duck : 30) : (cal.height > 0 ? cal.height : 60);
+            int frameH = (p.Duck || it->second.duck) ? (cal.height_duck > 0 ? cal.height_duck : 30) : (cal.height > 0 ? cal.height : 60);
             offY = (int)numToD(p.Location.Height) - (it->second.offY + frameH);
         }
     }
@@ -3503,6 +3516,23 @@ static void registerAPI(lua_State* L)
         if(NPCTraits[id].IsABonus) { lua_pushboolean(L, 1); lua_rawseti(L, -2, id); }
     }
     lua_setglobal(L, "_XTechBonusNpcSet");
+
+    lua_newtable(L);
+    for(int id = 1; id <= maxBlockType; ++id)
+    {
+        if(!BlockNoClipping[id] && !BlockIsSizable[id] && !BlockOnlyHitspot1[id] && !BlockKills[id] && !BlockKills2[id])
+        {
+            lua_pushboolean(L, 1); lua_rawseti(L, -2, id);
+        }
+    }
+    lua_setglobal(L, "_XTechSolidBlockSet");
+
+    lua_newtable(L);
+    for(int id = 1; id <= maxNPCType; ++id)
+    {
+        if(NPCTraits[id].IsABlock) { lua_pushboolean(L, 1); lua_rawseti(L, -2, id); }
+    }
+    lua_setglobal(L, "_XTechPlayerSolidSet");
 
     lua_pushcfunction(L, l_require, "require");
     lua_setglobal(L, "require");
@@ -3951,6 +3981,11 @@ NPC.COLLECTIBLE_MAP = setmetatable({}, { __index = function(_, id)
     if c and (c.iscoin == true or c.isbonus == true or c.isinteractable == true) then return true end
     return false
 end })
+NPC.PLAYERSOLID_MAP = setmetatable({}, { __index = function(_, id)
+    if _XTechPlayerSolidSet and _XTechPlayerSolidSet[id] then return true end
+    local c = _npcCfgStore[id]
+    return (c and c.playerblock == true) or false
+end })
 
 local _SpriteMT = {}
 _SpriteMT.__index = _SpriteMT
@@ -4184,7 +4219,7 @@ Block.NONSOLID = setmetatable({}, _listMT)
 Block.HURT = setmetatable({}, _listMT)
 Block.MEGA_SMASH = setmetatable({4, 60, 90, 186, 188, 226, 293, 457, 526, 668, 669, 721}, _listMT)
 Block.SEMISOLID = setmetatable({}, _listMT)
-Block.SOLID_MAP = setmetatable({}, { __index = function(_, id) return id ~= 0 end })
+Block.SOLID_MAP = setmetatable({}, { __index = function(_, id) if id == 0 then return false end; if _XTechSolidBlockSet and _XTechSolidBlockSet[id] then return true end; if id > 700 then local c = Block.config[id]; return not (c and c.passthrough == true) end; return false end })
 if not table.icontains then
     function table.icontains(t, v)
         if type(t) ~= "table" then return false end
@@ -6154,7 +6189,7 @@ void adjustCustomPlayerOffset(Player_t& p, int& offX, int& offY)
     if(it != cal.frames.end() && it->second.valid)
     {
         offX = -it->second.offX;
-        int frameH = p.Duck ? (cal.height_duck > 0 ? cal.height_duck : 30) : (cal.height > 0 ? cal.height : 60);
+        int frameH = (p.Duck || it->second.duck) ? (cal.height_duck > 0 ? cal.height_duck : 30) : (cal.height > 0 ? cal.height : 60);
         offY = (int)numToD(p.Location.Height) - (it->second.offY + frameH);
     }
 }
