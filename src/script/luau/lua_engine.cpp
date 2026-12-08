@@ -3078,7 +3078,9 @@ static int l_Graphics_getPlayerRenderInfo(lua_State* L)
         if(it != cal.frames.end() && it->second.valid)
         {
             offX = -it->second.offX;
-            int frameH = (p.Duck || it->second.duck) ? (cal.height_duck > 0 ? cal.height_duck : 30) : (cal.height > 0 ? cal.height : 60);
+            int standH = (cal.height > 0 ? cal.height : 60);
+            bool useDuckH = p.Duck || (it->second.duck && cal.height_duck > 0 && (it->second.offY + standH) > 95);
+            int frameH = useDuckH ? (cal.height_duck > 0 ? cal.height_duck : 30) : standH;
             offY = (int)numToD(p.Location.Height) - (it->second.offY + frameH);
         }
     }
@@ -6192,7 +6194,9 @@ void adjustCustomPlayerOffset(Player_t& p, int& offX, int& offY)
     if(it != cal.frames.end() && it->second.valid)
     {
         offX = -it->second.offX;
-        int frameH = (p.Duck || it->second.duck) ? (cal.height_duck > 0 ? cal.height_duck : 30) : (cal.height > 0 ? cal.height : 60);
+        int standH = (cal.height > 0 ? cal.height : 60);
+        bool useDuckH = p.Duck || (it->second.duck && cal.height_duck > 0 && (it->second.offY + standH) > 95);
+        int frameH = useDuckH ? (cal.height_duck > 0 ? cal.height_duck : 30) : standH;
         offY = (int)numToD(p.Location.Height) - (it->second.offY + frameH);
     }
 }
