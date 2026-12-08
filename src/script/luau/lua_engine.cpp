@@ -1293,7 +1293,7 @@ static bool npcTouchesBlockEdge(const Location_t& loc, int side)
             {
                 if(side == 1) continue;
                 if(side == 2) { if(ny >= by + bh - 3.0) return true; continue; }
-                if(side == 0) { if(nx >= bx + bw - 1.5 && ny + nh > by + 8.0) return true; continue; }
+                if(side == 0) { if(nx >= bx + bw - 1.5 && ny + nh > by + std::min(18.0, bh * 0.55)) return true; continue; }
                 double t = std::max(0.0, std::min(1.0, ((nx + nw) - bx) / bw));
                 if(ny + nh >= by + bh * (1.0 - t) - 2.5) return true;
                 continue;
@@ -1302,7 +1302,7 @@ static bool npcTouchesBlockEdge(const Location_t& loc, int side)
             {
                 if(side == 0) continue;
                 if(side == 2) { if(ny >= by + bh - 3.0) return true; continue; }
-                if(side == 1) { if(nx + nw <= bx + 1.5 && ny + nh > by + 8.0) return true; continue; }
+                if(side == 1) { if(nx + nw <= bx + 1.5 && ny + nh > by + std::min(18.0, bh * 0.55)) return true; continue; }
                 double t = std::max(0.0, std::min(1.0, (nx - bx) / bw));
                 if(ny + nh >= by + bh * t - 2.5) return true;
                 continue;
@@ -1330,6 +1330,28 @@ static bool npcTouchesBlockEdge(const Location_t& loc, int side)
         {
             if(side != 3) continue;
             if(numToD(loc.Y) + numToD(loc.Height) > numToD(Block[i].Location.Y) + 10.0) continue;
+        }
+        if(side == 0 || side == 1)
+        {
+            double bx = numToD(Block[i].Location.X), by = numToD(Block[i].Location.Y);
+            double bw = numToD(Block[i].Location.Width);
+            double ny = numToD(loc.Y), nh = numToD(loc.Height);
+            if(ny + nh <= by + 18.0)
+            {
+                bool slopeSeam = false;
+                for(int j = 1; j <= numBlock; ++j)
+                {
+                    if(j == i || Block[j].Hidden || Block[j].Invis || Block[j].Kill != 0) continue;
+                    int sbt = Block[j].Type;
+                    if(BlockSlope[sbt] == 0) continue;
+                    double sx = numToD(Block[j].Location.X), sy = numToD(Block[j].Location.Y);
+                    double sw = numToD(Block[j].Location.Width), sh = numToD(Block[j].Location.Height);
+                    if(sx < bx + bw && sx + sw > bx && std::abs((sy + sh) - by) <= 2.5) { slopeSeam = true; break; }
+                    if(BlockSlope[sbt] < 0 && std::abs((sx + sw) - bx) <= 2.5 && std::abs(sy - by) <= 2.5) { slopeSeam = true; break; }
+                    if(BlockSlope[sbt] > 0 && std::abs(sx - (bx + bw)) <= 2.5 && std::abs(sy - by) <= 2.5) { slopeSeam = true; break; }
+                }
+                if(slopeSeam) continue;
+            }
         }
         return true;
     }
@@ -4556,8 +4578,23 @@ function colliders.getColliding(args)
     local list
     local btype = args.btype or (not args.a and args.atype) or nil
     local isLavaFilter = (args.b == Block.LAVA or args.a == Block.LAVA)
+    local isSolidFilter = (btype == colliders.BLOCK and (args.b == Block.SOLID or args.a == Block.SOLID) and not args.filter)
+    local nearSlopes = nil
     if btype == colliders.BLOCK or isLavaFilter then
         list = Block.getIntersecting(x1, y1, x2, y2)
+        if isSolidFilter then
+            nearSlopes = {}
+            for _, b in ipairs(list) do
+                if Block.SLOPE_MAP[b.id] then table.insert(nearSlopes, b) end
+            end
+            if player then
+                local slIdx = player:mem(0x48, FIELD_WORD)
+                if slIdx and slIdx > 0 then
+                    local sb = Block(slIdx)
+                    if sb and sb.isValid and Block.SLOPE_MAP[sb.id] then table.insert(nearSlopes, sb) end
+                end
+            end
+        end
     else
         list = NPC.getIntersecting(x1, y1, x2, y2)
     end
@@ -4565,6 +4602,23 @@ function colliders.getColliding(args)
     for _, obj in ipairs(list) do
         local ok = (obj ~= shape)
         if ok and isLavaFilter and not Block.LAVA_MAP[obj.id] then ok = false end
+        if ok and isSolidFilter then
+            if Block.SLOPE_MAP[obj.id] then
+                ok = false
+            elseif nearSlopes and #nearSlopes > 0 and not Block.MEGA_SMASH_MAP[obj.id] and obj.contentID == 0 then
+                for _, sb in ipairs(nearSlopes) do
+                    if sb.x < obj.x + obj.width and sb.x + sb.width > obj.x and math.abs((sb.y + sb.height) - obj.y) <= 2.5 then
+                        ok = false; break
+                    end
+                    if Block.SLOPE_LR_FLOOR_MAP[sb.id] and math.abs((sb.x + sb.width) - obj.x) <= 2.5 and obj.y >= sb.y - 2 and obj.y < sb.y + sb.height then
+                        ok = false; break
+                    end
+                    if Block.SLOPE_RL_FLOOR_MAP[sb.id] and math.abs(sb.x - (obj.x + obj.width)) <= 2.5 and obj.y >= sb.y - 2 and obj.y < sb.y + sb.height then
+                        ok = false; break
+                    end
+                end
+            end
+        end
         if ok and isNpcIdList and not args.filter then
             local cfg = NPC.config[obj.id]
             if obj.friendly or obj.isHidden or _XTechNonHittableSet[obj.id]
