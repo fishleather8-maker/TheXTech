@@ -4793,7 +4793,7 @@ function cp.setPowerup(name, p, silent)
     _cpEnabledFor[p.idx] = name
     if type(lib.onEnable) == "function" then
         local beforeBot = p.y + p.height
-        lib.onEnable(p, silent)
+        if not isOverworld then pcall(lib.onEnable, p, silent) end
         if (lib.basePowerup or 2) == 1 and (p.y + p.height) > (beforeBot + 1) then
             p.y = beforeBot - p.height
         end
@@ -5019,7 +5019,9 @@ end
 function _XTechRestorePowerup(name, plrIdx, itemId)
     local p = Player.get(plrIdx)
     if not p then return end
-    if cp._powerups[name] then
+    local lib = cp._powerups[name]
+    if lib then
+        if p.powerup <= 1 and (lib.basePowerup or 2) ~= 1 then return end
         local savedInv = p.reservePowerup
         cp.setPowerup(name, p, true)
         p.reservePowerup = savedInv
@@ -5342,6 +5344,7 @@ void unload()
     s_playerCalibs.clear();
     s_imageCache.clear();
     s_uidToIdx.clear();
+    for(int i = 0; i < MAX_PLR_SLOTS; ++i) { s_customPowerup[i].clear(); s_customPowerupTexId[i] = 0; s_customPowerupIniId[i] = 0; s_customPowerupItemId[i] = 0; s_hideSprite[i] = false; }
     for(int ch = 0; ch < MAX_SFX_CHANS; ++ch)
     {
         if(s_chanToken[ch] != 0)
@@ -5429,7 +5432,6 @@ void onWorldLoad()
     // Restore custom powerup textures if returning from level to World Map
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
     {
-        if(Player[i].State <= 1) continue;
         std::string cpName = s_sessionPowerup[i];
         int cpItem = s_sessionItemId[i];
         int ch = (int)Player[i].Character;
@@ -5520,7 +5522,6 @@ void onLevelLoad()
     // Restore active custom powerup from session / character save cache!
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
     {
-        if(Player[i].State <= 1) continue;
         std::string cpName = s_sessionPowerup[i];
         int cpItem = s_sessionItemId[i];
         int ch = (int)Player[i].Character;
@@ -6490,6 +6491,9 @@ static StdPicture* getOrLoadNpcIcon(int npcId)
     if(it != s_worldNpcIcons.end())
         return it->second->inited ? it->second.get() : nullptr;
     std::string p = resolveFileAny(fmt::sprintf_ne("npc-%d.png", npcId), true);
+    if(p.empty()) p = resolveFileAny(fmt::sprintf_ne("powerups/npc-%d.png", npcId), true);
+    if(p.empty()) p = resolveFileAny(fmt::sprintf_ne("graphics/npc/npc-%d.png", npcId), true);
+    if(p.empty()) p = resolveFileAny(fmt::sprintf_ne("graphics/npc-%d.png", npcId), true);
     if(p.empty())
     {
         s_worldNpcIcons[npcId] = std::make_unique<StdPicture>();
