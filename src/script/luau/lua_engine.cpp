@@ -312,6 +312,18 @@ static std::string resolveFileAny(const std::string& relPath, bool checkGlobalAs
             }
             p = dPtr->resolveFileCaseExistsAbs(fn);
             if(!p.empty()) return p;
+            auto addSlashG = [](std::string b) { if(!b.empty() && b.back() != '/') b += '/'; return b; };
+            static std::unordered_map<std::string, std::unique_ptr<DirListCI>> s_globalSubDirCache;
+            for(const auto& d : s_globalDirs)
+            {
+                if(d->getCurDir().empty()) continue;
+                std::string dp = addSlashG(d->getCurDir()) + sub;
+                if(s_globalSubDirCache.size() > 256) s_globalSubDirCache.clear();
+                auto& gPtr = s_globalSubDirCache[dp];
+                if(!gPtr) { gPtr = std::make_unique<DirListCI>(); gPtr->setCurDir(dp); }
+                p = gPtr->resolveFileCaseExistsAbs(fn);
+                if(!p.empty()) return p;
+            }
         }
         for(const auto& d : s_globalDirs)
         {
@@ -2673,8 +2685,8 @@ static int l_Effect_spawn(lua_State* L)
         std::string pngPath = resolveFileAny("effect-" + std::to_string(id) + ".png", true);
         if(!pngPath.empty())
         {
-            int frames = 1, framespeed = 4, variants = 1, lifetime = 0, xOff = 0, yOff = 0;
-            bool hasFrames = false, isFireballAI = false;
+            int frames = 1, framespeed = 4, variants = 1, lifetime = 0, xOff = 0, yOff = 0, framestyle = 0;
+            bool hasFrames = false, isFireballAI = false, centerAlign = false;
             double prio = -5.0;
             std::string txtPath = resolveFileAny("effect-" + std::to_string(id) + ".txt", true);
             if(!txtPath.empty())
@@ -2694,6 +2706,8 @@ static int l_Effect_spawn(lua_State* L)
                         else if(std::sscanf(line, " xOffset = %d", &val) == 1) xOff = val;
                         else if(std::sscanf(line, " yOffset = %d", &val) == 1) yOff = val;
                         else if(std::sscanf(line, " import = %127s", sval) == 1) { if(std::strstr(sval, "AI_FIREBALL")) isFireballAI = true; }
+                        else if(std::sscanf(line, " framestyle = %d", &val) == 1 && val >= 0) framestyle = val;
+                        else if(std::sscanf(line, " xAlign = %127s", sval) == 1) { if(std::strstr(sval, "CENTER") || std::strstr(sval, "center")) centerAlign = true; }
                         else if(std::sscanf(line, " priority = %lf", &dval) == 1) prio = dval;
                         else if(std::sscanf(line, " priority = %127s", sval) == 1) { if(std::strstr(sval, "BACKGROUND")) prio = -65.0; else if(std::strstr(sval, "FOREGROUND")) prio = -1.0; }
                     }
@@ -2710,7 +2724,8 @@ static int l_Effect_spawn(lua_State* L)
                 lua_pushinteger(L, frames); lua_pushinteger(L, framespeed); lua_pushboolean(L, centered ? 1 : 0);
                 lua_pushinteger(L, variants); lua_pushinteger(L, variant);
                 lua_pushnumber(L, prio); lua_pushboolean(L, isFireballAI ? 1 : 0); lua_pushboolean(L, hasFrames ? 1 : 0);
-                if(lua_pcall(L, 11, 1, 0) != 0) lua_pop(L, 1);
+                lua_pushinteger(L, framestyle); lua_pushboolean(L, centerAlign ? 1 : 0);
+                if(lua_pcall(L, 13, 1, 0) != 0) lua_pop(L, 1);
                 else if(lua_istable(L, -1)) return 1;
                 else lua_pop(L, 1);
                 lua_newtable(L);
@@ -3521,7 +3536,10 @@ end
 
 RNG = {
     randomInt = function(a, b)
-        if not b then return math.random(a) end
+        a = math.floor((a or 0) + 0.5)
+        if not b then return math.random(math.max(1, a)) end
+        b = math.floor(b + 0.5)
+        if a > b then a, b = b, a end
         return math.random(a, b)
     end,
     random = function(a, b)
@@ -3832,6 +3850,7 @@ NPC.POWERUP_MAP = setmetatable({}, { __index = function(_, id)
     return false
 end })
 NPC.SWITCH_MAP = table.map{32, 238, 451, 452, 453, 454, 606, 607}
+NPC.MULTIHIT_MAP = table.map{15, 39, 86, 200, 201, 209, 256, 267, 268, 280, 281}
 NPC.COLLECTIBLE_MAP = setmetatable({}, { __index = function(_, id)
     if NPC.POWERUP_MAP[id] or _vanillaCoins[id] or (_XTechBonusNpcSet and _XTechBonusNpcSet[id]) then return true end
     local c = _npcCfgStore[id]
@@ -4208,7 +4227,7 @@ end
 local _XTechNpcDeathEffects = {}
 _XTechCustomEffects = _XTechCustomEffects or {}
 local _customEffImgCache = {}
-function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variants, variant, prio, isFireballAI, hasFrames)
+function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variants, variant, prio, isFireballAI, hasFrames, framestyle, centerAlign)
     local img = _customEffImgCache[id]
     if not img then
         img = Graphics.loadImageResolved("effect-" .. tostring(id) .. ".png")
@@ -4224,11 +4243,16 @@ function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variant
     end
     frames = math.max(1, frames or 1)
     framespeed = math.max(1, framespeed or 4)
-    local fh = math.floor((img.height or 32) / (frames * variants))
+    framestyle = (framestyle and framestyle > 0) and framestyle or 0
+    local dirMult = (framestyle == 1) and 2 or 1
+    local fh = math.floor((img.height or 32) / (frames * variants * dirMult))
     local eff = {
         img = img,
-        x = centered and (x - fw * 0.5) or x,
-        y = centered and (y - fh * 0.5) or y,
+        x = centerAlign and x or (centered and (x - fw * 0.5) or x),
+        y = centerAlign and y or (centered and (y - fh * 0.5) or y),
+        centerAlign = centerAlign or false,
+        framestyle = framestyle,
+        direction = -1,
         width = fw,
         height = fh,
         speedX = 0,
@@ -4264,7 +4288,8 @@ function _XTechDrawCustomEffects()
         if e.fireballAI and e.frames == 1 then
             col = Color.white .. math.max(0, 1 - (e.timer / math.max(1, e.framespeed)))
         end
-        Graphics.drawBox{ texture = e.img, x = e.x, y = e.y, sourceX = 0, sourceY = ((e.rowOffset or 0) + e.frame) * e.fh, sourceWidth = e.fw, sourceHeight = e.fh, width = e.fw, height = e.fh, sceneCoords = true, priority = e.priority or -5, color = col }
+        local dirOff = (e.framestyle == 1 and (e.direction or -1) > 0) and e.frames or 0
+        Graphics.drawBox{ texture = e.img, x = e.x, y = e.y, sourceX = 0, sourceY = ((e.rowOffset or 0) + dirOff + e.frame) * e.fh, sourceWidth = e.fw, sourceHeight = e.fh, width = e.fw, height = e.fh, centered = e.centerAlign or false, sceneCoords = true, priority = e.priority or -5, color = col }
     end
 end
 function npcManager.registerHarmTypes(id, harmTypes, effectMap)

@@ -973,7 +973,7 @@ void PlayerHurt(const int A)
             p.Hearts = 1;
     }
 
-    if(NPC[p.HoldingNPC].Type == NPCID_PLR_FIREBALL)
+    if(p.HoldingNPC > 0 && NPC[p.HoldingNPC].Type == NPCID_PLR_FIREBALL)
         p.HoldingNPC = 0;
 
     if(LevelMacro == LEVELMACRO_OFF)
