@@ -2693,12 +2693,16 @@ static int loadCustomSfx(const std::string& rawName)
         s_customSfxCache[rawName] = 0;
         return 0;
     }
-    SDL_RWops* rw = Files::open_file(p, "rb");
-    if(!rw) return 0;
-    Mix_Chunk* chunk = Mix_LoadWAV_RW(rw, 1);
+    Mix_Chunk* chunk = Mix_LoadWAV(p.c_str());
     if(!chunk)
     {
-        pLogWarning("[Lua] Mix_LoadWAV_RW failed for %s: %s", p.c_str(), Mix_GetError());
+        SDL_RWops* rw = Files::open_file(p, "rb");
+        if(rw)
+            chunk = Mix_LoadWAV_RW(rw, 1);
+    }
+    if(!chunk)
+    {
+        pLogWarning("[Lua] Mix_LoadWAV failed for %s: %s", p.c_str(), Mix_GetError());
         return 0;
     }
     s_customSfx.push_back({chunk});
@@ -2848,6 +2852,9 @@ static std::string resolveEffectFile(const std::string& fn)
     if(p.empty()) p = resolveFileAny("effects/" + fn, true);
     if(p.empty()) p = resolveFileAny("graphics/effect/" + fn, true);
     if(p.empty()) p = resolveFileAny("config/effects/" + fn, true);
+    if(p.empty()) p = resolveFileAny("../effect/" + fn, true);
+    if(p.empty()) p = resolveFileAny("../effects/" + fn, true);
+    if(p.empty()) p = resolveFileAny("../../config/effects/" + fn, true);
     return p;
 }
 
@@ -2858,11 +2865,23 @@ static int l_Effect_getConfig(lua_State* L)
     std::string txtPath = resolveEffectFile("effect-" + std::to_string(id) + ".txt");
     if(!txtPath.empty())
     {
-        if(FILE* fp = std::fopen(txtPath.c_str(), "r"))
+        Files::Data d = Files::load_file(txtPath);
+        if(!d.empty())
         {
+            const char* ptr = d.c_str();
+            size_t len = d.size();
+            size_t pos = 0;
             char line[256];
-            while(std::fgets(line, sizeof(line), fp))
+            while(pos < len)
             {
+                size_t eol = pos;
+                while(eol < len && ptr[eol] != '\n' && ptr[eol] != '\r') eol++;
+                size_t lineLen = std::min((size_t)255, eol - pos);
+                std::memcpy(line, ptr + pos, lineLen);
+                line[lineLen] = '\0';
+                pos = (eol < len && (ptr[eol] == '\r' || ptr[eol] == '\n')) ? eol + 1 : len;
+                if(pos < len && ptr[pos-1] == '\r' && ptr[pos] == '\n') pos++;
+
                 int val = 0;
                 if(std::sscanf(line, " frames = %d", &val) == 1 && val >= 1) frames = val;
                 else if(std::sscanf(line, " framespeed = %d", &val) == 1 && val >= 0) framespeed = val;
@@ -2872,7 +2891,6 @@ static int l_Effect_getConfig(lua_State* L)
                 else if(std::sscanf(line, " yOffset = %d", &val) == 1) yOff = val;
                 else if(std::sscanf(line, " framestyle = %d", &val) == 1 && val >= 0) framestyle = val;
             }
-            std::fclose(fp);
         }
     }
     int imgW = 32, imgH = 32 * frames * variants * (framestyle == 1 ? 2 : 1);
@@ -2933,17 +2951,30 @@ static int l_Effect_spawn(lua_State* L)
             int frames = 1, framespeed = 4, variants = 1, lifetime = 0, xOff = 0, yOff = 0, framestyle = 0;
             bool hasFrames = false, isFireballAI = false, isArcAI = false, centerAlign = false;
             double prio = -5.0;
+            bool isDropAI = false;
             std::string txtPath = resolveEffectFile("effect-" + std::to_string(id) + ".txt");
             if(id == 262 && txtPath.empty()) { framestyle = 1; isArcAI = true; framespeed = 65; }
             if(!txtPath.empty())
             {
-                if(FILE* fp = std::fopen(txtPath.c_str(), "r"))
+                Files::Data d = Files::load_file(txtPath);
+                if(!d.empty())
                 {
+                    const char* ptr = d.c_str();
+                    size_t len = d.size();
+                    size_t pos = 0;
                     char line[256];
                     char sval[128];
                     double dval = 0.0;
-                    while(std::fgets(line, sizeof(line), fp))
+                    while(pos < len)
                     {
+                        size_t eol = pos;
+                        while(eol < len && ptr[eol] != '\n' && ptr[eol] != '\r') eol++;
+                        size_t lineLen = std::min((size_t)255, eol - pos);
+                        std::memcpy(line, ptr + pos, lineLen);
+                        line[lineLen] = '\0';
+                        pos = (eol < len && (ptr[eol] == '\r' || ptr[eol] == '\n')) ? eol + 1 : len;
+                        if(pos < len && ptr[pos-1] == '\r' && ptr[pos] == '\n') pos++;
+
                         int val = 0;
                         if(std::sscanf(line, " frames = %d", &val) == 1 && val >= 1) { frames = val; hasFrames = true; }
                         else if(std::sscanf(line, " framespeed = %d", &val) == 1 && val >= 0) framespeed = val;
@@ -2951,14 +2982,22 @@ static int l_Effect_spawn(lua_State* L)
                         else if(std::sscanf(line, " lifetime = %d", &val) == 1 && val >= 1) lifetime = val;
                         else if(std::sscanf(line, " xOffset = %d", &val) == 1) xOff = val;
                         else if(std::sscanf(line, " yOffset = %d", &val) == 1) yOff = val;
-                        else if(std::sscanf(line, " import = %127s", sval) == 1) { if(std::strstr(sval, "AI_FIREBALL")) isFireballAI = true; if(std::strstr(sval, "AI_ARC")) isArcAI = true; }
+                        else if(std::sscanf(line, " import = %127s", sval) == 1) {
+                            if(std::strstr(sval, "AI_FIREBALL")) isFireballAI = true;
+                            if(std::strstr(sval, "AI_ARC")) isArcAI = true;
+                            if(std::strstr(sval, "AI_DROP")) isDropAI = true;
+                        }
                         else if(std::sscanf(line, " framestyle = %d", &val) == 1 && val >= 0) framestyle = val;
                         else if(std::sscanf(line, " xAlign = %127s", sval) == 1) { if(std::strstr(sval, "CENTER") || std::strstr(sval, "center")) centerAlign = true; }
                         else if(std::sscanf(line, " priority = %lf", &dval) == 1) prio = dval;
                         else if(std::sscanf(line, " priority = %127s", sval) == 1) { if(std::strstr(sval, "BACKGROUND")) prio = -65.0; else if(std::strstr(sval, "FOREGROUND")) prio = -1.0; }
                     }
-                    std::fclose(fp);
                 }
+            }
+            if(isDropAI)
+            {
+                if(lifetime <= 0) lifetime = 90;
+                if(frames == 1) framespeed = lifetime;
             }
             if(frames == 1 && lifetime > 0) framespeed = lifetime;
             else if(isArcAI && !hasFrames && frames == 1) framespeed = 65;
@@ -2973,7 +3012,8 @@ static int l_Effect_spawn(lua_State* L)
                 lua_pushnumber(L, prio); lua_pushboolean(L, isFireballAI ? 1 : 0); lua_pushboolean(L, hasFrames ? 1 : 0);
                 lua_pushinteger(L, framestyle); lua_pushboolean(L, centerAlign ? 1 : 0); lua_pushboolean(L, isArcAI ? 1 : 0);
                 lua_pushinteger(L, xOff); lua_pushinteger(L, yOff); lua_pushinteger(L, lifetime); lua_pushstring(L, pngPath.c_str());
-                if(lua_pcall(L, 18, 1, 0) != 0) lua_pop(L, 1);
+                lua_pushboolean(L, isDropAI ? 1 : 0);
+                if(lua_pcall(L, 19, 1, 0) != 0) lua_pop(L, 1);
                 else if(lua_istable(L, -1)) return 1;
                 else lua_pop(L, 1);
                 lua_newtable(L);
@@ -4079,7 +4119,12 @@ local _npcBoolKeys = {
 local _vanillaCoins = {[10]=true,[33]=true,[88]=true,[103]=true,[138]=true,[152]=true,[251]=true,[252]=true,[253]=true,[258]=true,[274]=true}
 local _vanillaPowerups = {[9]=true,[14]=true,[34]=true,[169]=true,[170]=true,[182]=true,[183]=true,[184]=true,[185]=true,[249]=true,[250]=true,[264]=true,[273]=true,[277]=true}
 local function _newNpcCfg(id)
-    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,framestyle=0,holdframes=30,speed=(id == 846 or (id >= 311 and id <= 321)) and 1 or 8,iscoin=_vanillaCoins[id] or false}, {
+    local isChuckNpc = ((id >= 311 and id <= 335) or id == 774)
+    local defSpd = (isChuckNpc or id == 846 or id == 322 or id == 323) and 1 or (id == 764 and 8 or 1)
+    local defHlth = isChuckNpc and 3 or 1
+    local defHurtEff = isChuckNpc and 252 or 0
+    local defDeathEff = isChuckNpc and 171 or 0
+    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,framestyle=0,holdframes=30,speed=defSpd,health=defHlth,hurteffect=defHurtEff,deatheffect=defDeathEff,npconhit=id,iscoin=_vanillaCoins[id] or false}, {
         __index = function(t, k)
             if type(k) == "string" then
                 local v = rawget(t, string.lower(k))
@@ -4584,7 +4629,7 @@ end
 local _XTechNpcDeathEffects = {}
 _XTechCustomEffects = _XTechCustomEffects or {}
 local _customEffImgCache = {}
-function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variants, variant, prio, isFireballAI, hasFrames, framestyle, centerAlign, isArcAI, xOff, yOff, lifetime, pngPath)
+function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variants, variant, prio, isFireballAI, hasFrames, framestyle, centerAlign, isArcAI, xOff, yOff, lifetime, pngPath, isDropAI)
     local img = _customEffImgCache[id]
     if not img then
         img = (pngPath and Graphics.loadImageResolved(pngPath)) or Graphics.loadImageResolved("effect-" .. tostring(id) .. ".png")
@@ -4613,9 +4658,10 @@ function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variant
         width = fw,
         height = fh,
         speedX = 0,
-        speedY = isArcAI and -5 or 0,
-        gravity = isArcAI and 0.25 or 0,
+        speedY = isArcAI and -5 or (isDropAI and -3.5 or 0),
+        gravity = (isArcAI or isDropAI) and 0.25 or 0,
         arcAI = isArcAI,
+        dropAI = isDropAI,
         fw = fw,
         fh = fh,
         frames = frames,
@@ -4643,7 +4689,7 @@ function _XTechTickCustomEffects()
         if e._dead then
             table.remove(_XTechCustomEffects, i)
         else
-            if e.arcAI then e.speedY = math.min(10, (e.speedY or 0) + (e.gravity or 0.25)) end
+            if e.arcAI or e.dropAI then e.speedY = math.min(10, (e.speedY or 0) + (e.gravity or 0.25)) end
             e.x = e.x + (e.speedX or 0)
             e.y = e.y + (e.speedY or 0)
             if e.lifetime and e.lifetime > 0 and (e.frames == 1 or e.framespeed == 0) then
@@ -4682,6 +4728,7 @@ function npcManager.registerHarmTypes(id, harmTypes, effectMap)
     end
 end
 function npcManager.registerDefines(id, defs) end
+local _npcRegisteredEvents = {}
 function npcManager.registerEvent(id, tbl, evtName, fnName)
     if not id or type(tbl) ~= "table" then return end
     local f = tbl[fnName or evtName]
@@ -4696,9 +4743,23 @@ function npcManager.registerEvent(id, tbl, evtName, fnName)
     }
     local k = map[evtName]
     if k then
-        local reg = {}
-        reg[k] = f
-        NPC.register(id, reg, true)
+        _npcRegisteredEvents[id] = _npcRegisteredEvents[id] or {}
+        local prev = _npcRegisteredEvents[id][k]
+        if prev and prev ~= f then
+            local chain = function(...)
+                prev(...)
+                return f(...)
+            end
+            _npcRegisteredEvents[id][k] = chain
+            local reg = {}
+            reg[k] = chain
+            NPC.register(id, reg, true)
+        else
+            _npcRegisteredEvents[id][k] = f
+            local reg = {}
+            reg[k] = f
+            NPC.register(id, reg, true)
+        end
     end
 end
 
@@ -4881,6 +4942,16 @@ function colliders.getColliding(args)
     local btype = args.btype or (not args.a and args.atype) or nil
     local isLavaFilter = (args.b == Block.LAVA or args.a == Block.LAVA)
     local isSolidFilter = (btype == colliders.BLOCK and (args.b == Block.SOLID or args.a == Block.SOLID) and not args.filter)
+    local isBlockIdList = (btype == colliders.BLOCK and type(other) == "table" and not other.x and other ~= Block.SOLID and other ~= Block.LAVA and other ~= Block.MEGA_SMASH and other ~= Block.PLAYER and other ~= Block.SEMISOLID and other ~= Block.NONSOLID and other ~= Block.HURT)
+    local blockIdSet = nil
+    if isBlockIdList then
+        blockIdSet = {}
+        for k, bid in pairs(other) do
+            if type(k) == "number" and type(bid) == "number" then blockIdSet[bid] = true
+            elseif type(k) == "number" and type(bid) == "boolean" and bid then blockIdSet[k] = true
+            end
+        end
+    end
     local nearSlopes = nil
     if btype == colliders.BLOCK or isLavaFilter then
         list = Block.getIntersecting(x1, y1, x2, y2)
@@ -4904,6 +4975,7 @@ function colliders.getColliding(args)
     for _, obj in ipairs(list) do
         local ok = (obj ~= shape)
         if ok and isLavaFilter and not Block.LAVA_MAP[obj.id] then ok = false end
+        if ok and blockIdSet and not blockIdSet[obj.id] then ok = false end
         if ok and isSolidFilter then
             if Block.SLOPE_MAP[obj.id] then
                 ok = false
