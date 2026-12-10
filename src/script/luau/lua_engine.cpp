@@ -4653,7 +4653,8 @@ function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variant
         if frames == 1 then framespeed = 14 end
     end
     frames = math.max(1, frames or 1)
-    framespeed = math.max(1, framespeed or 4)
+    framespeed = (framespeed ~= nil) and math.max(0, framespeed) or 4
+    if framespeed == 0 and (lifetime or 0) <= 0 then framespeed = 4 end
     framestyle = (framestyle and framestyle > 0) and framestyle or 0
     local dirMult = (framestyle == 1) and 2 or 1
     local fh = math.floor((img.height or 32) / (frames * variants * dirMult))
@@ -4704,7 +4705,11 @@ function _XTechTickCustomEffects()
             if e.lifetime and e.lifetime > 0 and (e.frames == 1 or e.framespeed == 0) then
                 e.age = (e.age or 0) + 1
                 e.timer = e.age
-                if e.frames > 1 and e.age % 4 == 0 then e.frame = (e.frame + 1) % e.frames end
+                if e.frames == 6 and e.framespeed == 0 then
+                    if e.age <= 4 then e.frame = 0 elseif e.age <= 8 then e.frame = 1
+                    elseif e.age < e.lifetime - 10 then e.frame = 2 + (math.floor(e.age / 8) % 2)
+                    elseif e.age < e.lifetime - 5 then e.frame = 4 else e.frame = 5 end
+                elseif e.frames > 1 and e.age % 4 == 0 then e.frame = (e.frame + 1) % e.frames end
                 if e.age >= e.lifetime then table.remove(_XTechCustomEffects, i) end
             else
                 e.timer = e.timer + 1
@@ -4951,6 +4956,7 @@ function colliders.getColliding(args)
     local btype = args.btype or (not args.a and args.atype) or nil
     local isLavaFilter = (args.b == Block.LAVA or args.a == Block.LAVA)
     local isSolidFilter = (btype == colliders.BLOCK and (args.b == Block.SOLID or args.a == Block.SOLID) and not args.filter)
+    local other = (args.a and args.b) or args.a
     local isBlockIdList = (btype == colliders.BLOCK and type(other) == "table" and not other.x and other ~= Block.SOLID and other ~= Block.LAVA and other ~= Block.MEGA_SMASH and other ~= Block.PLAYER and other ~= Block.SEMISOLID and other ~= Block.NONSOLID and other ~= Block.HURT)
     local blockIdSet = nil
     if isBlockIdList then
@@ -5396,7 +5402,7 @@ registerEvent({ fn = _XTechPowerupsDraw }, "onDraw", "fn")
 registerEvent({ fn = _XTechDrawCustomEffects }, "onDraw", "fn")
 registerEvent({ fn = function(v, r)
     local m = v and v.id > 300 and _XTechNpcDeathEffects[v.id]
-    local entry = m and m[r]
+    local entry = m and (m[r] or (r ~= 1 and r ~= 6 and r ~= 8 and r ~= 9 and r ~= 10 and (m[3] or m[4] or m[5] or m[2] or m[7])))
     if entry then
         local eid = (type(entry) == "table") and entry.id or entry
         if eid and eid > 0 then
