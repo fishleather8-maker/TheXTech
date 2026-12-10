@@ -1087,6 +1087,10 @@ static int l_plr_index(lua_State* L)
     else if(strcmp(k, "climbing") == 0) lua_pushboolean(L, p.Vine > 0);
     else if(strcmp(k, "inLaunchBarrel") == 0 || strcmp(k, "inClearPipe") == 0) lua_pushboolean(L, 0);
     else if(strcmp(k, "ducking") == 0) lua_pushboolean(L, p.Duck);
+    else if(strcmp(k, "downKeyPressing") == 0) lua_pushboolean(L, p.Controls.Down);
+    else if(strcmp(k, "upKeyPressing") == 0) lua_pushboolean(L, p.Controls.Up);
+    else if(strcmp(k, "leftKeyPressing") == 0) lua_pushboolean(L, p.Controls.Left);
+    else if(strcmp(k, "rightKeyPressing") == 0) lua_pushboolean(L, p.Controls.Right);
     else if(strcmp(k, "isDucking") == 0) lua_pushboolean(L, p.Duck);
     else if(strcmp(k, "hasStarman") == 0) lua_pushboolean(L, p.InvincibilityTime > 0);
     else if(strcmp(k, "collisionGroup") == 0) lua_pushinteger(L, 0);
@@ -1446,6 +1450,7 @@ static int l_npc_mem(lua_State* L)
     case 0x26: if(isSet) n.TailCD = (uint8_t)inVal; return retVal(n.TailCD);
     case 0x122: if(isSet) n.Killed = (vbint_t)inVal; return retVal(n.Killed);
     case 0x156: if(isSet) n.Immune = (vbint_t)inVal; return retVal(n.Immune);
+    case 0xE0: if(isSet) n.Special2 = (vbint_t)inVal; return retVal(n.Special2);
     case 0xE2: if(isSet) n.Type = NPCID((int)inVal); return retVal((int)n.Type);
     case 0xF0: if(isSet) n.Special = (vbint_t)inVal; return retVal(n.Special);
     case 0xF8: if(isSet) n.Special2 = (vbint_t)inVal; return retVal(n.Special2);
@@ -2735,6 +2740,7 @@ static int l_SFX_open(lua_State* L)
 
 static int l_SFX_play(lua_State* L)
 {
+    if(lua_gettop(L) < 1 || lua_isnil(L, 1)) return 0;
     int id = 0;
     int customSfxId = 0;
     int loops = 0;
@@ -2835,6 +2841,70 @@ static int l_SFX_play(lua_State* L)
     return 1;
 }
 
+static std::string resolveEffectFile(const std::string& fn)
+{
+    std::string p = resolveFileAny(fn, true);
+    if(p.empty()) p = resolveFileAny("effect/" + fn, true);
+    if(p.empty()) p = resolveFileAny("effects/" + fn, true);
+    if(p.empty()) p = resolveFileAny("graphics/effect/" + fn, true);
+    if(p.empty()) p = resolveFileAny("config/effects/" + fn, true);
+    return p;
+}
+
+static int l_Effect_getConfig(lua_State* L)
+{
+    int id = (int)luaL_checkinteger(L, 1);
+    int frames = 1, framespeed = 4, variants = 1, lifetime = 65, xOff = 0, yOff = 0, framestyle = 0;
+    std::string txtPath = resolveEffectFile("effect-" + std::to_string(id) + ".txt");
+    if(!txtPath.empty())
+    {
+        if(FILE* fp = std::fopen(txtPath.c_str(), "r"))
+        {
+            char line[256];
+            while(std::fgets(line, sizeof(line), fp))
+            {
+                int val = 0;
+                if(std::sscanf(line, " frames = %d", &val) == 1 && val >= 1) frames = val;
+                else if(std::sscanf(line, " framespeed = %d", &val) == 1 && val >= 0) framespeed = val;
+                else if(std::sscanf(line, " variants = %d", &val) == 1 && val >= 1) variants = val;
+                else if(std::sscanf(line, " lifetime = %d", &val) == 1 && val >= 1) lifetime = val;
+                else if(std::sscanf(line, " xOffset = %d", &val) == 1) xOff = val;
+                else if(std::sscanf(line, " yOffset = %d", &val) == 1) yOff = val;
+                else if(std::sscanf(line, " framestyle = %d", &val) == 1 && val >= 0) framestyle = val;
+            }
+            std::fclose(fp);
+        }
+    }
+    int imgW = 32, imgH = 32 * frames * variants * (framestyle == 1 ? 2 : 1);
+    std::string pngPath = resolveEffectFile("effect-" + std::to_string(id) + ".png");
+    if(!pngPath.empty())
+    {
+        Files::Data d = Files::load_file(pngPath);
+        if(d.size() >= 24)
+        {
+            const unsigned char* b = reinterpret_cast<const unsigned char*>(d.c_str());
+            if(b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G')
+            {
+                imgW = (int)((b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19]);
+                imgH = (int)((b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23]);
+            }
+        }
+    }
+    int div = std::max(1, frames * variants * (framestyle == 1 ? 2 : 1));
+    lua_newtable(L);
+    lua_newtable(L);
+    lua_pushinteger(L, imgW); lua_setfield(L, -2, "width");
+    lua_pushinteger(L, std::max(1, imgH / div)); lua_setfield(L, -2, "height");
+    lua_pushinteger(L, frames); lua_setfield(L, -2, "frames");
+    lua_pushinteger(L, framespeed); lua_setfield(L, -2, "framespeed");
+    lua_pushinteger(L, lifetime); lua_setfield(L, -2, "lifetime");
+    lua_pushinteger(L, xOff); lua_setfield(L, -2, "xOffset");
+    lua_pushinteger(L, yOff); lua_setfield(L, -2, "yOffset");
+    lua_pushinteger(L, framestyle); lua_setfield(L, -2, "framestyle");
+    lua_rawseti(L, -2, 1);
+    return 1;
+}
+
 static int l_Effect_spawn(lua_State* L)
 {
     int id = (int)luaL_checkinteger(L, 1);
@@ -2855,15 +2925,15 @@ static int l_Effect_spawn(lua_State* L)
     }
     bool centered = (lua_isnumber(L, 2) && lua_gettop(L) >= 4 && lua_isboolean(L, 4) && lua_toboolean(L, 4) != 0);
     int variant = (lua_isnumber(L, 2) && lua_gettop(L) >= 4 && lua_isnumber(L, 4)) ? (int)lua_tointeger(L, 4) : 1;
-    if(id > maxEffectType)
+    if(id > 150)
     {
-        std::string pngPath = resolveFileAny("effect-" + std::to_string(id) + ".png", true);
+        std::string pngPath = resolveEffectFile("effect-" + std::to_string(id) + ".png");
         if(!pngPath.empty())
         {
             int frames = 1, framespeed = 4, variants = 1, lifetime = 0, xOff = 0, yOff = 0, framestyle = 0;
             bool hasFrames = false, isFireballAI = false, isArcAI = false, centerAlign = false;
             double prio = -5.0;
-            std::string txtPath = resolveFileAny("effect-" + std::to_string(id) + ".txt", true);
+            std::string txtPath = resolveEffectFile("effect-" + std::to_string(id) + ".txt");
             if(id == 262 && txtPath.empty()) { framestyle = 1; isArcAI = true; framespeed = 65; }
             if(!txtPath.empty())
             {
@@ -2876,7 +2946,7 @@ static int l_Effect_spawn(lua_State* L)
                     {
                         int val = 0;
                         if(std::sscanf(line, " frames = %d", &val) == 1 && val >= 1) { frames = val; hasFrames = true; }
-                        else if(std::sscanf(line, " framespeed = %d", &val) == 1 && val >= 1) framespeed = val;
+                        else if(std::sscanf(line, " framespeed = %d", &val) == 1 && val >= 0) framespeed = val;
                         else if(std::sscanf(line, " variants = %d", &val) == 1 && val >= 1) variants = val;
                         else if(std::sscanf(line, " lifetime = %d", &val) == 1 && val >= 1) lifetime = val;
                         else if(std::sscanf(line, " xOffset = %d", &val) == 1) xOff = val;
@@ -2897,12 +2967,13 @@ static int l_Effect_spawn(lua_State* L)
             lua_getglobal(L, "_XTechSpawnCustomEffect");
             if(lua_isfunction(L, -1))
             {
-                lua_pushinteger(L, id); lua_pushnumber(L, x + xOff); lua_pushnumber(L, y + yOff);
+                lua_pushinteger(L, id); lua_pushnumber(L, x); lua_pushnumber(L, y);
                 lua_pushinteger(L, frames); lua_pushinteger(L, framespeed); lua_pushboolean(L, centered ? 1 : 0);
                 lua_pushinteger(L, variants); lua_pushinteger(L, variant);
                 lua_pushnumber(L, prio); lua_pushboolean(L, isFireballAI ? 1 : 0); lua_pushboolean(L, hasFrames ? 1 : 0);
                 lua_pushinteger(L, framestyle); lua_pushboolean(L, centerAlign ? 1 : 0); lua_pushboolean(L, isArcAI ? 1 : 0);
-                if(lua_pcall(L, 14, 1, 0) != 0) lua_pop(L, 1);
+                lua_pushinteger(L, xOff); lua_pushinteger(L, yOff); lua_pushinteger(L, lifetime); lua_pushstring(L, pngPath.c_str());
+                if(lua_pcall(L, 18, 1, 0) != 0) lua_pop(L, 1);
                 else if(lua_istable(L, -1)) return 1;
                 else lua_pop(L, 1);
                 lua_newtable(L);
@@ -3394,6 +3465,7 @@ static void registerAPI(lua_State* L)
     regFn(L, "__index", l_npc_index);
     regFn(L, "__eq", l_npc_eq);
     regFn(L, "__newindex", l_npc_newindex);
+    lua_pushstring(L, "NPC"); lua_setfield(L, -2, "__type");
     lua_pop(L, 1);
 
     luaL_newmetatable(L, "XTechPlayerSettings");
@@ -3465,7 +3537,7 @@ static void registerAPI(lua_State* L)
 
     // SFX, Effect, Misc, Camera, lunatime
     lua_newtable(L); regFn(L, "play", l_SFX_play); regFn(L, "open", l_SFX_open); regFn(L, "create", l_SFX_play); lua_setglobal(L, "SFX");
-    lua_newtable(L); regFn(L, "spawn", l_Effect_spawn); regFn(L, "count", l_Effect_count); regFn(L, "getIntersecting", l_Effect_getIntersecting); lua_setglobal(L, "Effect");
+    lua_newtable(L); regFn(L, "spawn", l_Effect_spawn); regFn(L, "count", l_Effect_count); regFn(L, "getIntersecting", l_Effect_getIntersecting); regFn(L, "_getConfig", l_Effect_getConfig); lua_setglobal(L, "Effect");
     lua_pushcfunction(L, l_global_mem, "mem"); lua_setglobal(L, "mem");
     lua_pushcfunction(L, l_Audio_getSfxMuted, "_XTechGetSfxMuted"); lua_setglobal(L, "_XTechGetSfxMuted");
     lua_pushcfunction(L, l_Audio_setSfxMuted, "_XTechSetSfxMuted"); lua_setglobal(L, "_XTechSetSfxMuted");
@@ -3993,7 +4065,7 @@ local _npcBoolKeys = {
 local _vanillaCoins = {[10]=true,[33]=true,[88]=true,[103]=true,[138]=true,[152]=true,[251]=true,[252]=true,[253]=true,[258]=true,[274]=true}
 local _vanillaPowerups = {[9]=true,[14]=true,[34]=true,[169]=true,[170]=true,[182]=true,[183]=true,[184]=true,[185]=true,[249]=true,[250]=true,[264]=true,[273]=true,[277]=true}
 local function _newNpcCfg(id)
-    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,framestyle=0,holdframes=30,speed=(id == 846) and 1 or 8,iscoin=_vanillaCoins[id] or false}, {
+    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,framestyle=0,holdframes=30,speed=(id == 846 or (id >= 311 and id <= 321)) and 1 or 8,iscoin=_vanillaCoins[id] or false}, {
         __index = function(t, k)
             if type(k) == "string" then
                 local v = rawget(t, string.lower(k))
@@ -4291,11 +4363,39 @@ Color = {
     end
 }
 
-local _listMT = {
+function table.join(...)
+    local out = {}
+    for i = 1, select("#", ...) do
+        local t = select(i, ...)
+        if type(t) == "table" then
+            for k, v in pairs(t) do out[k] = v end
+        end
+    end
+    return out
+end
+NPC_TFCAUSE_NONE, NPC_TFCAUSE_HIT, NPC_TFCAUSE_AI, NPC_TFCAUSE_SWITCH, NPC_TFCAUSE_CONTAINER, NPC_TFCAUSE_DESPAWN = 0, 1, 2, 3, 4, 5
+directionOffset = directionOffset or { [-1] = 0, [0] = 0, [1] = 7 }
+local _effCfgCache = {}
+Effect.config = setmetatable({}, {
+    __index = function(_, id)
+        if not _effCfgCache[id] then _effCfgCache[id] = Effect._getConfig(id) end
+        return _effCfgCache[id]
+    end
+})
+local _listMT
+_listMT = {
     __concat = function(a, b)
         local res = setmetatable({}, _listMT)
-        for _, v in ipairs(a) do table.insert(res, v) end
-        for _, v in ipairs(b) do table.insert(res, v) end
+        local sets = {}
+        if type(a) == "table" then
+            for _, v in ipairs(a) do table.insert(res, v) end
+            if a._sets then for _, mp in ipairs(a._sets) do table.insert(sets, mp) end end
+        end
+        if type(b) == "table" then
+            for _, v in ipairs(b) do table.insert(res, v) end
+            if b._sets then for _, mp in ipairs(b._sets) do table.insert(sets, mp) end end
+        end
+        if #sets > 0 then res._sets = sets end
         return res
     end
 }
@@ -4317,13 +4417,15 @@ function Misc.canCollideWith(a, b)
     return true
 end
 
-Block.SOLID = setmetatable({}, _listMT)
-Block.PLAYER = setmetatable({}, _listMT)
-Block.NONSOLID = setmetatable({}, _listMT)
-Block.HURT = setmetatable({}, _listMT)
-Block.MEGA_SMASH = setmetatable({4, 60, 90, 186, 188, 226, 293, 457, 526, 668, 669, 721}, _listMT)
-Block.SEMISOLID = setmetatable({}, _listMT)
 Block.SOLID_MAP = setmetatable({}, { __index = function(_, id) if id == 0 then return false end; if _XTechSolidBlockSet and _XTechSolidBlockSet[id] then return true end; if id > 700 then local c = Block.config[id]; return not (c and c.passthrough == true) end; return false end })
+Block.HURT_MAP = table.map{30, 109, 267, 268, 269, 371, 404, 405, 406, 420}
+Block.SOLID = setmetatable({ _sets = { Block.SOLID_MAP } }, _listMT)
+Block.PLAYER = setmetatable({ _sets = { Block.PLAYER_MAP } }, _listMT)
+Block.NONSOLID = setmetatable({}, _listMT)
+Block.HURT = setmetatable({ _sets = { Block.HURT_MAP } }, _listMT)
+Block.MEGA_SMASH = setmetatable({4, 60, 90, 186, 188, 226, 293, 457, 526, 668, 669, 721}, _listMT)
+Block.SEMISOLID = setmetatable({ _sets = { Block.SEMISOLID_MAP } }, _listMT)
+Block.LAVA._sets = { Block.LAVA_MAP }
 if not table.icontains then
     function table.icontains(t, v)
         if type(t) ~= "table" then return false end
@@ -4391,6 +4493,12 @@ local v_methods = {
         local r = math.rad(deg)
         local c, s = math.cos(r), math.sin(r)
         return vector.v2(self.x*c - self.y*s, self.x*s + self.y*c)
+    end,
+    project = function(self, other)
+        local d = other:sqrlength()
+        if d == 0 then return vector.v2(0, 0) end
+        local k = (self.x * other.x + self.y * other.y) / d
+        return vector.v2(other.x * k, other.y * k)
     end
 }
 v_mt = {
@@ -4454,16 +4562,17 @@ npcManager = {}
 function npcManager.setNpcSettings(t)
     if type(t) == "table" and t.id then
         NPC.config(t.id, t)
+        return NPC.config[t.id]
     end
     return t
 end
 local _XTechNpcDeathEffects = {}
 _XTechCustomEffects = _XTechCustomEffects or {}
 local _customEffImgCache = {}
-function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variants, variant, prio, isFireballAI, hasFrames, framestyle, centerAlign, isArcAI)
+function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variants, variant, prio, isFireballAI, hasFrames, framestyle, centerAlign, isArcAI, xOff, yOff, lifetime, pngPath)
     local img = _customEffImgCache[id]
     if not img then
-        img = Graphics.loadImageResolved("effect-" .. tostring(id) .. ".png")
+        img = (pngPath and Graphics.loadImageResolved(pngPath)) or Graphics.loadImageResolved("effect-" .. tostring(id) .. ".png")
         if type(img) ~= "table" or (img.id or 0) == 0 then return nil end
         _customEffImgCache[id] = img
     end
@@ -4500,32 +4609,53 @@ function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variant
         frame = 0,
         timer = 0,
         priority = prio or -5,
-        fireballAI = isFireballAI
+        fireballAI = isFireballAI,
+        xOff = xOff or 0,
+        yOff = yOff or 0,
+        lifetime = lifetime or 0,
+        age = 0,
+        isHidden = false,
+        realignChildren = function() end,
+        kill = function(self) self._dead = true end
     }
+    eff.effects = { eff }
     table.insert(_XTechCustomEffects, eff)
     return eff
 end
 function _XTechTickCustomEffects()
     for i = #_XTechCustomEffects, 1, -1 do
         local e = _XTechCustomEffects[i]
-        if e.arcAI then e.speedY = math.min(10, (e.speedY or 0) + (e.gravity or 0.25)) end
-        e.x = e.x + (e.speedX or 0)
-        e.y = e.y + (e.speedY or 0)
-        e.timer = e.timer + 1
-        if e.timer >= e.framespeed then
-            e.timer = 0; e.frame = e.frame + 1
-            if e.frame >= e.frames then table.remove(_XTechCustomEffects, i) end
+        if e._dead then
+            table.remove(_XTechCustomEffects, i)
+        else
+            if e.arcAI then e.speedY = math.min(10, (e.speedY or 0) + (e.gravity or 0.25)) end
+            e.x = e.x + (e.speedX or 0)
+            e.y = e.y + (e.speedY or 0)
+            if e.lifetime and e.lifetime > 0 and (e.frames == 1 or e.framespeed == 0) then
+                e.age = (e.age or 0) + 1
+                e.timer = e.age
+                if e.frames > 1 and e.age % 4 == 0 then e.frame = (e.frame + 1) % e.frames end
+                if e.age >= e.lifetime then table.remove(_XTechCustomEffects, i) end
+            else
+                e.timer = e.timer + 1
+                if e.timer >= e.framespeed then
+                    e.timer = 0; e.frame = e.frame + 1
+                    if e.frame >= e.frames then table.remove(_XTechCustomEffects, i) end
+                end
+            end
         end
     end
 end
 function _XTechDrawCustomEffects()
     for _, e in ipairs(_XTechCustomEffects) do
-        local col = nil
-        if e.fireballAI and e.frames == 1 then
-            col = Color.white .. math.max(0, 1 - (e.timer / math.max(1, e.framespeed)))
+        if not e._dead and not e.isHidden then
+            local col = nil
+            if e.fireballAI and e.frames == 1 then
+                col = Color.white .. math.max(0, 1 - (e.timer / math.max(1, e.framespeed)))
+            end
+            local dirOff = (e.framestyle == 1 and (e.direction or -1) > 0) and e.frames or 0
+            Graphics.drawBox{ texture = e.img, x = e.x + (e.xOff or 0), y = e.y + (e.yOff or 0), sourceX = 0, sourceY = ((e.rowOffset or 0) + dirOff + e.frame) * e.fh, sourceWidth = e.fw, sourceHeight = e.fh, width = e.fw, height = e.fh, centered = e.centerAlign or false, sceneCoords = true, priority = e.priority or -5, color = col }
         end
-        local dirOff = (e.framestyle == 1 and (e.direction or -1) > 0) and e.frames or 0
-        Graphics.drawBox{ texture = e.img, x = e.x, y = e.y, sourceX = 0, sourceY = ((e.rowOffset or 0) + dirOff + e.frame) * e.fh, sourceWidth = e.fw, sourceHeight = e.fh, width = e.fw, height = e.fh, centered = e.centerAlign or false, sceneCoords = true, priority = e.priority or -5, color = col }
     end
 end
 function npcManager.registerHarmTypes(id, harmTypes, effectMap)
@@ -4590,6 +4720,83 @@ end
 local colliders = {}
 colliders.NPC = 1
 colliders.BLOCK = 2
+colliders.BLOCK_SOLID = Block.SOLID
+colliders.BLOCK_SEMISOLID = Block.SEMISOLID
+colliders.BLOCK_HURT = Block.HURT
+colliders.BLOCK_PLAYER = Block.PLAYER
+colliders.BLOCK_NONSOLID = Block.NONSOLID
+colliders.BLOCK_LAVA = Block.LAVA
+function colliders.bounceResponse(p, spd)
+    if not p then return end
+    p.speedY = -math.abs(spd or 8)
+    if p.mem then p:mem(0x11C, 2, 0) end
+end
+function colliders.collideBlock(shape, target, filter)
+    local bx, by, bw, bh
+    if shape and shape.x and shape.y then
+        if shape.type == "circle" then local r = shape.r or shape.radius or 0; bx, by, bw, bh = shape.x - r, shape.y - r, r*2, r*2
+        elseif shape.type == "rect" then bw, bh = shape.width or 0, shape.height or 0; bx, by = shape.x - bw*0.5, shape.y - bh*0.5
+        else bx, by, bw, bh = shape.x, shape.y, shape.width or 0, shape.height or 0 end
+    end
+    if not bx then return false, nil, {} end
+    local idSet = nil
+    if type(target) == "table" and not target._sets then idSet = table.map(target) end
+    local out = {}
+    for _, b in ipairs(Block.getIntersecting(bx, by, bx + bw, by + bh)) do
+        local ok = true
+        if type(target) == "table" and target._sets then
+            ok = false
+            for _, mp in ipairs(target._sets) do if mp[b.id] then ok = true break end end
+        elseif idSet then
+            ok = idSet[b.id] == true
+        end
+        if ok and (not filter or filter(b)) then table.insert(out, b) end
+    end
+    return (#out > 0), out[1], out
+end
+local function _segSeg(ax, ay, bx, by, cx, cy, dx, dy)
+    local rX, rY, sX, sY = bx - ax, by - ay, dx - cx, dy - cy
+    local denom = rX * sY - rY * sX
+    if math.abs(denom) < 1e-8 then return nil end
+    local u = ((cx - ax) * rY - (cy - ay) * rX) / denom
+    local t = ((cx - ax) * sY - (cy - ay) * sX) / denom
+    if t >= 0 and t <= 1 and u >= 0 and u <= 1 then return t, ax + t * rX, ay + t * rY end
+    return nil
+end
+function colliders.raycast(pt, dir, targets)
+    if not pt or not dir or type(targets) ~= "table" then return nil end
+    local x1, y1 = pt.x, pt.y
+    local x2, y2 = x1 + dir.x, y1 + dir.y
+    local bestT, bestX, bestY, bestN, bestO = 2, nil, nil, nil, nil
+    for _, o in ipairs(targets) do
+        if o and o.x and o.y and o.width and o.height then
+            local bx, by, bw, bh = o.x, o.y, o.width, o.height
+            if o.id and Block.SLOPE_LR_FLOOR_MAP and Block.SLOPE_LR_FLOOR_MAP[o.id] then
+                local t, hx, hy = _segSeg(x1, y1, x2, y2, bx, by + bh, bx + bw, by)
+                if t and t < bestT then bestT, bestX, bestY, bestN, bestO = t, hx, hy, vector.v2(-bh, -bw):normalize(), o end
+            elseif o.id and Block.SLOPE_RL_FLOOR_MAP and Block.SLOPE_RL_FLOOR_MAP[o.id] then
+                local t, hx, hy = _segSeg(x1, y1, x2, y2, bx, by, bx + bw, by + bh)
+                if t and t < bestT then bestT, bestX, bestY, bestN, bestO = t, hx, hy, vector.v2(bh, -bw):normalize(), o end
+            else
+                local edges = {
+                    {bx, by, bx + bw, by, 0, -1},
+                    {bx, by + bh, bx + bw, by + bh, 0, 1},
+                    {bx, by, bx, by + bh, -1, 0},
+                    {bx + bw, by, bx + bw, by + bh, 1, 0}
+                }
+                for _, e in ipairs(edges) do
+                    local t, hx, hy = _segSeg(x1, y1, x2, y2, e[1], e[2], e[3], e[4])
+                    if t and t < bestT then bestT, bestX, bestY, bestN, bestO = t, hx, hy, vector.v2(e[5], e[6]), o end
+                end
+            end
+        end
+    end
+    if bestT <= 1 then
+        local d = math.sqrt((bestX - x1)^2 + (bestY - y1)^2)
+        return vector.v2(bestX, bestY), d, bestN, bestO
+    end
+    return nil
+end
 function colliders.FILTER_COL_NPC_DEF(v) return v and not v.friendly and not v.isHidden end
 local function _colBounds(c)
     if not c or not c.x or not c.y then return nil end
@@ -5794,6 +6001,7 @@ void onTickNPC(int npcIdx)
     {
         s_npcInited[npcIdx] = true;
         if(n.Direction == 0) n.Direction = -1;
+        if(id == 323 && n.Special2 == 0) n.Special2 = 4;
 
         if(cb.onInit != XTECH_NOREF)
         {
