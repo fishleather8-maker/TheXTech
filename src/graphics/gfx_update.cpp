@@ -340,7 +340,11 @@ public:
         else if(NPC[A].Effect == NPCEFF_NORMAL && NPC[A].HoldingPlayer == 0 &&
             (NPC[A].vehiclePlr > 0 || NPC[A].Type == NPCID_VEHICLE || NPC[A].Type == NPCID_CANNONITEM ||
                 NPC[A].Type == NPCID_TOOTHYPIPE || NPC[A].Type == NPCID_ITEM_BURIED || NPC[A].Type == NPCID_ROCKET_WOOD ||
-                NPC[A].Type == NPCID_FIRE_BOSS_FIRE || NPC[A]->IsACoin || NPC[A].Type == NPCID_HOMING_CANNON))
+                NPC[A].Type == NPCID_FIRE_BOSS_FIRE || NPC[A]->IsACoin || NPC[A].Type == NPCID_HOMING_CANNON
+#ifdef THEXTECH_ENABLE_LUAU
+                || (int)NPC[A].Type == 322
+#endif
+            ))
         {
             if(Low_n == sizeof(Low) / sizeof(uint16_t))
                 return;

@@ -2211,7 +2211,7 @@ static int l_NPC_config(lua_State* L)
     };
     auto getBool = [&](const char* k, auto dstSetter) {
         lua_getfield(L, 2, k);
-        if(!lua_isnil(L, -1)) dstSetter(lua_toboolean(L, -1) != 0);
+        if(!lua_isnil(L, -1)) dstSetter(lua_isnumber(L, -1) ? (lua_tonumber(L, -1) != 0.0) : (lua_toboolean(L, -1) != 0));
         lua_pop(L, 1);
     };
 
@@ -2228,7 +2228,7 @@ static int l_NPC_config(lua_State* L)
 
     bool luaHandlesSpd = false;
     lua_getfield(L, 2, "luahandlesspeed");
-    if(!lua_isnil(L, -1)) luaHandlesSpd = lua_toboolean(L, -1) != 0;
+    if(!lua_isnil(L, -1)) luaHandlesSpd = lua_isnumber(L, -1) ? (lua_tonumber(L, -1) != 0.0) : (lua_toboolean(L, -1) != 0);
     lua_pop(L, 1);
 
     lua_getfield(L, 2, "speed");
@@ -6155,25 +6155,38 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
     // Default kill handling for Custom Enemies (313..1000) so stomping / fireballs kill them cleanly
     if((id >= firstCustomNPCType || s_npcCallbacks.find(id) != s_npcCallbacks.end()) && !NPCTraits[id].IsABonus)
     {
-        // Let Iceball freeze pass through to NPCHit
-        if(reason == 3 && culprit > 0 && culprit <= numNPCs && NPC[culprit].Type == NPCID_PLR_ICEBALL && !NPCTraits[id].NoIceBall)
+        if(id == 322) return true;
+        // Respect NoIceBall and let Iceball freeze pass through to NPCHit
+        if((reason == 3 || reason == 4 || reason == 5) && culprit >= 1 && culprit <= numNPCs && NPC[culprit].Type == NPCID_PLR_ICEBALL)
+        {
+            if(NPCTraits[id].NoIceBall) return true;
             return false;
+        }
+        // Respect NoFireBall on Fireball hit
+        if((reason == 3 || reason == 4 || reason == 5) && culprit >= 1 && culprit <= numNPCs && NPC[culprit].Type == NPCID_PLR_FIREBALL && NPCTraits[id].NoFireBall)
+            return true;
 
+        int checkReason = (reason == 1 && culprit >= 1 && culprit <= numPlayers && Player[culprit].SpinJump) ? 8 : reason;
         bool allow = true;
         if(it != s_npcCallbacks.end() && it->second.hasHarmTypes)
         {
             const auto& cb = it->second;
-            if(reason == 1) allow = cb.canJumpHarm;
-            else if(reason == 2) allow = cb.canBelowHarm;
-            else if(reason == 3) allow = cb.canProjHarm;
-            else if(reason == 8) allow = cb.canSpinHarm;
-            else if(reason == 10) allow = cb.canTailHarm;
+            if(checkReason == 1) allow = cb.canJumpHarm;
+            else if(checkReason == 2) allow = cb.canBelowHarm;
+            else if(checkReason == 3 || checkReason == 4) allow = cb.canProjHarm;
+            else if(checkReason == 8) allow = cb.canSpinHarm;
+            else if(checkReason == 7 || checkReason == 10 || checkReason == 5 || checkReason == 11) allow = cb.canTailHarm;
         }
         if(!allow) return true;
 
         NPC[npcIdx].Killed = (vbint_t)reason;
         NPCQueues::Killed.push_back(npcIdx);
-        PlaySoundSpatial(SFX_Stomp, NPC[npcIdx].Location);
+        if(reason == 1 || reason == 8)
+            PlaySoundSpatial(SFX_Stomp, NPC[npcIdx].Location);
+        else if(reason == 6)
+            PlaySoundSpatial(SFX_Lava, NPC[npcIdx].Location);
+        else
+            PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location);
         MoreScore(NPCTraits[id].Score, NPC[npcIdx].Location);
         return true;
     }
