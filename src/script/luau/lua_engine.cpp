@@ -1558,7 +1558,7 @@ static int l_npc_index(lua_State* L)
             lua_newtable(L);
             lua_setfield(L, -2, "_basegame");
             lua_newtable(L);
-            lua_pushnumber(L, 128); lua_setfield(L, -2, "ledgeSeekRange");
+            lua_pushnumber(L, 0); lua_setfield(L, -2, "ledgeSeekRange");
             lua_pushnumber(L, 0.5); lua_setfield(L, -2, "ledgeJumpChance");
             lua_pushboolean(L, 0); lua_setfield(L, -2, "regularJumpNoBlockCollision");
             lua_setfield(L, -2, "_settings");
@@ -1582,7 +1582,7 @@ static int l_npc_index(lua_State* L)
             {
                 lua_pop(L, 1);
                 lua_newtable(L);
-                lua_pushnumber(L, 128); lua_setfield(L, -2, "ledgeSeekRange");
+                lua_pushnumber(L, 0); lua_setfield(L, -2, "ledgeSeekRange");
                 lua_pushnumber(L, 0.5); lua_setfield(L, -2, "ledgeJumpChance");
                 lua_pushboolean(L, 0); lua_setfield(L, -2, "regularJumpNoBlockCollision");
                 lua_setfield(L, -2, "_settings");
@@ -6156,6 +6156,13 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
     if((id >= firstCustomNPCType || s_npcCallbacks.find(id) != s_npcCallbacks.end()) && !NPCTraits[id].IsABonus)
     {
         if(id == 322) return true;
+        if(NPC[npcIdx].Killed != 0) return true;
+        if(reason == 9)
+        {
+            NPC[npcIdx].Killed = 9;
+            NPCQueues::Killed.push_back(npcIdx);
+            return true;
+        }
         // Respect NoIceBall and let Iceball freeze pass through to NPCHit
         if((reason == 3 || reason == 4 || reason == 5) && culprit >= 1 && culprit <= numNPCs && NPC[culprit].Type == NPCID_PLR_ICEBALL)
         {
