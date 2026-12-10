@@ -462,6 +462,10 @@ static int s_customPowerupIniId[MAX_PLR_SLOTS] = {};
 static int s_customPowerupItemId[MAX_PLR_SLOTS] = {};
 int s_shootAnimTimer[MAX_PLR_SLOTS] = {};
 int s_hideNextDraw[MAX_PLR_SLOTS] = {};
+static std::unordered_map<int, double> s_npcFloatAi1;
+static std::unordered_map<int, double> s_npcFloatAi2;
+static bool s_npcChuckInit[maxNPCs + 1] = {};
+static inline bool isChuckEnemyId(int id) { return (id >= 311 && id <= 318) || (id >= 324 && id <= 335) || id == 774; }
 uint64_t s_npcUid[maxNPCs + 1] = {};
 uint64_t s_nextNpcUid = 1;
 std::unordered_map<uint64_t, int> s_uidToIdx;
@@ -1534,8 +1538,8 @@ static int l_npc_index(lua_State* L)
     else if(strcmp(k, "killed") == 0) lua_pushinteger(L, (int)n.Killed);
     else if(strcmp(k, "despawnTimer") == 0) lua_pushinteger(L, (int)n.TimeLeft);
     else if(strcmp(k, "projectile") == 0 || strcmp(k, "isProjectile") == 0) lua_pushboolean(L, n.Projectile);
-    else if(strcmp(k, "special") == 0 || strcmp(k, "ai1") == 0) lua_pushinteger(L, (int)n.Special);
-    else if(strcmp(k, "special2") == 0 || strcmp(k, "ai2") == 0) lua_pushinteger(L, (int)n.Special2);
+    else if(strcmp(k, "special") == 0 || strcmp(k, "ai1") == 0) { auto it = s_npcFloatAi1.find(rIdx); if(it != s_npcFloatAi1.end()) lua_pushnumber(L, it->second); else lua_pushinteger(L, (int)n.Special); }
+    else if(strcmp(k, "special2") == 0 || strcmp(k, "ai2") == 0) { auto it = s_npcFloatAi2.find(rIdx); if(it != s_npcFloatAi2.end()) lua_pushnumber(L, it->second); else lua_pushinteger(L, (int)n.Special2); }
     else if(strcmp(k, "ai3") == 0) lua_pushinteger(L, (int)n.Special3);
     else if(strcmp(k, "ai4") == 0) lua_pushinteger(L, (int)n.Special4);
     else if(strcmp(k, "ai5") == 0) lua_pushinteger(L, (int)n.Special5);
@@ -1667,8 +1671,8 @@ static int l_npc_newindex(lua_State* L)
     else if(strcmp(k, "heldIndex") == 0) n.HoldingPlayer = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "despawnTimer") == 0) n.TimeLeft = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "projectile") == 0 || strcmp(k, "isProjectile") == 0) n.Projectile = lua_toboolean(L, 3) != 0;
-    else if(strcmp(k, "special") == 0 || strcmp(k, "ai1") == 0) n.Special = (vbint_t)lua_tointeger(L, 3);
-    else if(strcmp(k, "special2") == 0 || strcmp(k, "ai2") == 0) n.Special2 = (vbint_t)lua_tointeger(L, 3);
+    else if(strcmp(k, "special") == 0 || strcmp(k, "ai1") == 0) { double dv = lua_tonumber(L, 3); s_npcFloatAi1[rIdx] = dv; n.Special = (vbint_t)(int)dv; }
+    else if(strcmp(k, "special2") == 0 || strcmp(k, "ai2") == 0) { double dv = lua_tonumber(L, 3); s_npcFloatAi2[rIdx] = dv; n.Special2 = (vbint_t)(int)dv; }
     else if(strcmp(k, "ai3") == 0) n.Special3 = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "ai4") == 0) n.Special4 = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "ai5") == 0) n.Special5 = (vbint_t)lua_tointeger(L, 3);
@@ -2855,6 +2859,9 @@ static std::string resolveEffectFile(const std::string& fn)
     if(p.empty()) p = resolveFileAny("../effect/" + fn, true);
     if(p.empty()) p = resolveFileAny("../effects/" + fn, true);
     if(p.empty()) p = resolveFileAny("../../config/effects/" + fn, true);
+    if(p.empty()) p = resolveFileAny("effect/" + fn, true);
+    if(p.empty()) p = resolveFileAny("worlds/effect/" + fn, true);
+    if(p.empty()) p = resolveFileAny("worlds/effects/" + fn, true);
     return p;
 }
 
@@ -3330,6 +3337,8 @@ static int l_require(lua_State* L)
         lua_error(L);
         return 0;
     }
+
+    if(modName == "rng" || modName == "RNG") { lua_getglobal(L, "RNG"); return 1; }
 
     bool forceBuiltin = (modName == "customPowerups" || modName == "customPowerup" ||
                          modName == "vectr" || modName == "npcs/ai/smallswitch" || modName == "npcs/AI/smallswitch" ||
