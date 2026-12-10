@@ -19,6 +19,9 @@
  */
 
 #include "globals.h"
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include "npc.h"
 #include "sound.h"
 #include "collision.h"
@@ -1434,7 +1437,7 @@ void NPCFrames(int A)
             }
         }
     }
-    else if(NPC[A].Type == NPCID_TRANSPARENT_AXE)
+    else if(NPC[A].Type == NPCID_TRANSPARENT_AXE && !LuaEngine::hasCustomNpcScript(NPCID_TRANSPARENT_AXE))
     {
         if(LevelEditor)
             NPC[A].Frame = 1;
@@ -1984,7 +1987,7 @@ void NPCFrames(int A)
         if(NPC[A].Direction == 1)
             NPC[A].Frame += 4;
     }
-    else if(NPC[A].Type == NPCID_SPRING || NPC[A].Type == NPCID_RED_SPRING) // Spring thing
+    else if(NPC[A].Type == NPCID_SPRING || (NPC[A].Type == NPCID_RED_SPRING && !LuaEngine::hasCustomNpcScript(NPCID_RED_SPRING))) // Spring thing
     {
         if(!LevelEditor)
         {

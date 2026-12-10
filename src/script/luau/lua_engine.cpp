@@ -3338,9 +3338,23 @@ static int l_require(lua_State* L)
             return 1;
         }
         lua_pop(L, 1);
-        found = resolveFileAny(modName + ".luau", true);
+        auto sl = modName.find_last_of('/');
+        std::string base = (sl != std::string::npos) ? modName.substr(sl + 1) : "";
+        if(!base.empty())
+        {
+            found = resolveFileAny(base + ".luau", false);
+            if(found.empty()) found = resolveFileAny(base + ".lua", false);
+        }
+        if(found.empty()) found = resolveFileAny(modName + ".luau", true);
         if(found.empty()) found = resolveFileAny(modName + ".lua", true);
+        if(found.empty()) found = resolveFileAny("scripts/" + modName + ".luau", true);
+        if(found.empty()) found = resolveFileAny("scripts/" + modName + ".lua", true);
         if(found.empty()) found = resolveFileAny(modName, true);
+        if(found.empty() && !base.empty())
+        {
+            found = resolveFileAny(base + ".luau", true);
+            if(found.empty()) found = resolveFileAny(base + ".lua", true);
+        }
     }
 
     if(found.empty())
@@ -4081,6 +4095,7 @@ NPC.config = setmetatable({}, {
         if id and type(tbl) == "table" then
             if not _npcCfgStore[id] then _npcCfgStore[id] = _newNpcCfg(id) end
             for k, v in pairs(tbl) do
+                if id == 323 and type(k) == "string" and string.lower(k) == "tailid" and v == 308 then v = 322 end
                 _npcCfgStore[id][k] = v
                 if type(k) == "string" then _npcCfgStore[id][string.lower(k)] = v end
             end
@@ -5396,8 +5411,9 @@ static void ensureGlobalNpcCache()
     s_globalNpcAppPath = AppPath;
     s_globalNpcIni.clear(); s_globalNpcScript.clear();
     ensureGlobalDirsCached();
-    for(int id = firstCustomNPCType; id <= maxNPCType; ++id)
+    for(int id = std::min(firstCustomNPCType, 311); id <= maxNPCType; ++id)
     {
+        if(id < firstCustomNPCType && id != 311 && id != 312) continue;
         std::string iniN = fmt::sprintf_ne("npc-%d.ini", id);
         std::string luauN = fmt::sprintf_ne("npc-%d.luau", id);
         std::string luaN = fmt::sprintf_ne("npc-%d.lua", id);
@@ -5669,8 +5685,8 @@ void onWorldLoad()
     registerAPI(s_L);
 
     // Load custom powerup definitions on World Map so icons & sprites work on World Map too!
-    for(int id = firstCustomNPCType; id <= maxNPCType; ++id)
-        loadNpcScript(s_L, id);
+    for(int id = std::min(firstCustomNPCType, 311); id <= maxNPCType; ++id)
+        if(id >= firstCustomNPCType || id == 311 || id == 312) loadNpcScript(s_L, id);
 
     // Look for map.luau / map.lua in episode folder
     std::string mapScript = resolveFileAny("map.luau", false);
@@ -5756,8 +5772,9 @@ void onLevelLoad()
 
     // Scan ALL custom NPCs (313..1000) quickly via DirListCI / resolveFileAny
     int npcScriptsLoaded = 0;
-    for(int id = firstCustomNPCType; id <= maxNPCType; ++id)
+    for(int id = std::min(firstCustomNPCType, 311); id <= maxNPCType; ++id)
     {
+        if(id < firstCustomNPCType && id != 311 && id != 312) continue;
         if(loadNpcScript(s_L, id))
             npcScriptsLoaded++;
     }
@@ -5975,6 +5992,11 @@ void onDraw()
         SuperPrint(s_lastError, 4, 16, 16, XTColor(255, 70, 70, 255));
 }
 
+bool hasCustomNpcScript(int id)
+{
+    return s_L && s_npcCallbacks.find(id) != s_npcCallbacks.end();
+}
+
 void onTickNPC(int npcIdx)
 {
     if(!s_L || npcIdx < 1 || npcIdx > numNPCs) return;
@@ -6084,7 +6106,8 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
                     lua_pushvalue(s_L, -1); // keep token copy
                     lua_insert(s_L, -3);    // stack: tok_copy, fn, tok
                     pushNPC(s_L, npcIdx);
-                    lua_pushinteger(s_L, reason);
+                    int luaReason = (reason == 1 && culprit >= 1 && culprit <= numPlayers && Player[culprit].SpinJump) ? 8 : reason;
+                    lua_pushinteger(s_L, luaReason);
                     if((reason == 1 || reason == 7 || reason == 8 || reason == 10) && culprit >= 1 && culprit <= numPlayers)
                         pushPlayer(s_L, culprit);
                     else if((reason == 3 || reason == 4 || reason == 5) && culprit >= 1 && culprit <= numNPCs)
@@ -6130,7 +6153,7 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
     }
 
     // Default kill handling for Custom Enemies (313..1000) so stomping / fireballs kill them cleanly
-    if(id >= firstCustomNPCType && !NPCTraits[id].IsABonus)
+    if((id >= firstCustomNPCType || s_npcCallbacks.find(id) != s_npcCallbacks.end()) && !NPCTraits[id].IsABonus)
     {
         // Let Iceball freeze pass through to NPCHit
         if(reason == 3 && culprit > 0 && culprit <= numNPCs && NPC[culprit].Type == NPCID_PLR_ICEBALL && !NPCTraits[id].NoIceBall)
