@@ -2842,7 +2842,7 @@ static int l_Effect_spawn(lua_State* L)
         if(!pngPath.empty())
         {
             int frames = 1, framespeed = 4, variants = 1, lifetime = 0, xOff = 0, yOff = 0, framestyle = 0;
-            bool hasFrames = false, isFireballAI = false, centerAlign = false;
+            bool hasFrames = false, isFireballAI = false, isArcAI = false, centerAlign = false;
             double prio = -5.0;
             std::string txtPath = resolveFileAny("effect-" + std::to_string(id) + ".txt", true);
             if(!txtPath.empty())
@@ -2861,7 +2861,7 @@ static int l_Effect_spawn(lua_State* L)
                         else if(std::sscanf(line, " lifetime = %d", &val) == 1 && val >= 1) lifetime = val;
                         else if(std::sscanf(line, " xOffset = %d", &val) == 1) xOff = val;
                         else if(std::sscanf(line, " yOffset = %d", &val) == 1) yOff = val;
-                        else if(std::sscanf(line, " import = %127s", sval) == 1) { if(std::strstr(sval, "AI_FIREBALL")) isFireballAI = true; }
+                        else if(std::sscanf(line, " import = %127s", sval) == 1) { if(std::strstr(sval, "AI_FIREBALL")) isFireballAI = true; if(std::strstr(sval, "AI_ARC")) isArcAI = true; }
                         else if(std::sscanf(line, " framestyle = %d", &val) == 1 && val >= 0) framestyle = val;
                         else if(std::sscanf(line, " xAlign = %127s", sval) == 1) { if(std::strstr(sval, "CENTER") || std::strstr(sval, "center")) centerAlign = true; }
                         else if(std::sscanf(line, " priority = %lf", &dval) == 1) prio = dval;
@@ -2871,6 +2871,7 @@ static int l_Effect_spawn(lua_State* L)
                 }
             }
             if(frames == 1 && lifetime > 0) framespeed = lifetime;
+            else if(isArcAI && !hasFrames && frames == 1) framespeed = 65;
             if(variant < 1) variant = 1;
             if(variant > variants) variant = ((variant - 1) % variants) + 1;
             lua_getglobal(L, "_XTechSpawnCustomEffect");
@@ -2880,8 +2881,8 @@ static int l_Effect_spawn(lua_State* L)
                 lua_pushinteger(L, frames); lua_pushinteger(L, framespeed); lua_pushboolean(L, centered ? 1 : 0);
                 lua_pushinteger(L, variants); lua_pushinteger(L, variant);
                 lua_pushnumber(L, prio); lua_pushboolean(L, isFireballAI ? 1 : 0); lua_pushboolean(L, hasFrames ? 1 : 0);
-                lua_pushinteger(L, framestyle); lua_pushboolean(L, centerAlign ? 1 : 0);
-                if(lua_pcall(L, 13, 1, 0) != 0) lua_pop(L, 1);
+                lua_pushinteger(L, framestyle); lua_pushboolean(L, centerAlign ? 1 : 0); lua_pushboolean(L, isArcAI ? 1 : 0);
+                if(lua_pcall(L, 14, 1, 0) != 0) lua_pop(L, 1);
                 else if(lua_istable(L, -1)) return 1;
                 else lua_pop(L, 1);
                 lua_newtable(L);
@@ -4125,7 +4126,7 @@ function _SpriteMT:draw(args)
         centered = true,
         sceneCoords = (args and args.sceneCoords) or false,
         priority = (args and args.priority) or self.priority or -25,
-        color = (args and args.color) or nil
+        color = (function() local c = (args and args.color) or self.color; if self.opacity ~= nil then if c then c = c .. ((c.a or 1) * self.opacity) else c = Color.white .. self.opacity end end return c end)()
     }
 end
 
@@ -4428,7 +4429,7 @@ end
 local _XTechNpcDeathEffects = {}
 _XTechCustomEffects = _XTechCustomEffects or {}
 local _customEffImgCache = {}
-function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variants, variant, prio, isFireballAI, hasFrames, framestyle, centerAlign)
+function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variants, variant, prio, isFireballAI, hasFrames, framestyle, centerAlign, isArcAI)
     local img = _customEffImgCache[id]
     if not img then
         img = Graphics.loadImageResolved("effect-" .. tostring(id) .. ".png")
@@ -4457,7 +4458,9 @@ function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variant
         width = fw,
         height = fh,
         speedX = 0,
-        speedY = 0,
+        speedY = isArcAI and -5 or 0,
+        gravity = isArcAI and 0.25 or 0,
+        arcAI = isArcAI,
         fw = fw,
         fh = fh,
         frames = frames,
@@ -4474,6 +4477,7 @@ end
 function _XTechTickCustomEffects()
     for i = #_XTechCustomEffects, 1, -1 do
         local e = _XTechCustomEffects[i]
+        if e.arcAI then e.speedY = math.min(10, (e.speedY or 0) + (e.gravity or 0.25)) end
         e.x = e.x + (e.speedX or 0)
         e.y = e.y + (e.speedY or 0)
         e.timer = e.timer + 1
@@ -5056,7 +5060,23 @@ registerEvent({ fn = _XTechPowerupsTick }, "onTick", "fn")
 registerEvent({ fn = _XTechPowerupsTickEnd }, "onTickEnd", "fn")
 registerEvent({ fn = _XTechPowerupsDraw }, "onDraw", "fn")
 registerEvent({ fn = _XTechDrawCustomEffects }, "onDraw", "fn")
-registerEvent({ fn = function(v, r) local m = v and v.id > 300 and _XTechNpcDeathEffects[v.id]; if m and m[r] then Effect.spawn(m[r], v.x + v.width * 0.5, v.y + v.height * 0.5, true) end end }, "onPostNPCKill", "fn")
+registerEvent({ fn = function(v, r)
+    local m = v and v.id > 300 and _XTechNpcDeathEffects[v.id]
+    local entry = m and m[r]
+    if entry then
+        local eid = (type(entry) == "table") and entry.id or entry
+        if eid and eid > 0 then
+            local e = Effect.spawn(eid, v.x + v.width * 0.5, v.y + v.height * 0.5, true)
+            if e then
+                if v.direction then e.direction = v.direction end
+                if type(entry) == "table" then
+                    if entry.speedX ~= nil then e.speedX = entry.speedX end
+                    if entry.speedY ~= nil then e.speedY = entry.speedY end
+                end
+            end
+        end
+    end
+end }, "onPostNPCKill", "fn")
 registerEvent({ fn = _XTechPowerupsHurt }, "onPlayerHurt", "fn")
 
 package = package or { loaded = {} }
@@ -5073,6 +5093,7 @@ local mods = {
     ["customPowerups"] = cp,
     ["customPowerup"] = cp,
     ["routine"] = Routine,
+    ["rng"] = RNG,
     ["vector"] = vector,
     ["vectr"] = vector,
     ["npcs/ai/smallswitch"] = { press = function(v) if v and v.isValid then v:harm(1) end end, pressSwitch = function(v) if v and v.isValid then v:harm(1) end end },
