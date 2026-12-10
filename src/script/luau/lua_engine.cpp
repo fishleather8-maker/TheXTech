@@ -1291,7 +1291,6 @@ static int l_npc_transform(lua_State* L)
         n.Location.Y = dToNum(bot - numToD(n.Location.Height));
         n.Frame = 0; n.FrameCount = 0;
         if(n.Direction == 0) n.Direction = -1;
-        if(isChuckEnemyId(id) && !s_npcChuckInit[npcIdx]) { s_npcChuckInit[npcIdx] = true; if(n.Special <= 0) { n.Special = 3; s_npcFloatAi1[npcIdx] = 3.0; } }
         if(lua_gettop(L) >= 3 && lua_toboolean(L, 3))
             NewEffect(EFFID_SMOKE_S3, n.Location);
         s_npcLastType[rIdx] = newId;
@@ -6120,6 +6119,7 @@ void onTickNPC(int npcIdx)
     {
         s_npcInited[npcIdx] = true;
         if(n.Direction == 0) n.Direction = -1;
+        if(isChuckEnemyId(id) && !s_npcChuckInit[npcIdx]) { s_npcChuckInit[npcIdx] = true; if(n.Special <= 0) { n.Special = 3; s_npcFloatAi1[npcIdx] = 3.0; } }
         if(id == 323 && n.Special2 == 0) n.Special2 = 4;
 
         if(cb.onInit != XTECH_NOREF)
