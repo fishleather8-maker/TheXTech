@@ -1291,6 +1291,7 @@ static int l_npc_transform(lua_State* L)
         n.Location.Y = dToNum(bot - numToD(n.Location.Height));
         n.Frame = 0; n.FrameCount = 0;
         if(n.Direction == 0) n.Direction = -1;
+        if(isChuckEnemyId(id) && !s_npcChuckInit[npcIdx]) { s_npcChuckInit[npcIdx] = true; if(n.Special <= 0) { n.Special = 3; s_npcFloatAi1[npcIdx] = 3.0; } }
         if(lua_gettop(L) >= 3 && lua_toboolean(L, 3))
             NewEffect(EFFID_SMOKE_S3, n.Location);
         s_npcLastType[rIdx] = newId;
@@ -2111,6 +2112,9 @@ static int l_NPC_spawn(lua_State* L)
 
     refFree(L, s_npcDataRef[idx]);
     s_npcMemExtra[idx].clear();
+    s_npcFloatAi1.erase(idx);
+    s_npcFloatAi2.erase(idx);
+    s_npcChuckInit[idx] = false;
     s_npcInited[idx] = false;
     s_npcLastType[idx] = id;
     s_npcUid[idx] = ++s_nextNpcUid;
@@ -5732,6 +5736,9 @@ void unload()
         s_npcLastType[i] = 0;
         s_npcUid[i] = 0;
         s_npcMemExtra[i].clear();
+        s_npcFloatAi1.erase(i);
+        s_npcFloatAi2.erase(i);
+        s_npcChuckInit[i] = false;
     }
     if(s_savedOrigPhys)
     {
@@ -6093,6 +6100,9 @@ void onTickNPC(int npcIdx)
     {
         refFree(s_L, s_npcDataRef[npcIdx]);
         s_npcMemExtra[npcIdx].clear();
+        s_npcFloatAi1.erase(npcIdx);
+        s_npcFloatAi2.erase(npcIdx);
+        s_npcChuckInit[npcIdx] = false;
         s_npcInited[npcIdx] = false;
         s_npcLastType[npcIdx] = id;
         s_npcUid[npcIdx] = ++s_nextNpcUid;
@@ -6174,6 +6184,13 @@ bool onTouchNPC(int npcIdx, int plrIdx)
 bool onHarmNPC(int npcIdx, int reason, int culprit)
 {
     if(!s_L || npcIdx < 1 || npcIdx > numNPCs) return false;
+    int chuckId = (int)NPC[npcIdx].Type;
+    if(isChuckEnemyId(chuckId) && !s_npcChuckInit[npcIdx]) {
+        s_npcChuckInit[npcIdx] = true;
+        if(NPC[npcIdx].Special <= 0) { NPC[npcIdx].Special = 3; s_npcFloatAi1[npcIdx] = 3.0; }
+    }
+    int passReason = (isChuckEnemyId(chuckId) && reason == 7) ? 1 : reason;
+    int passCulprit = (isChuckEnemyId(chuckId) && reason == 7 && (culprit < 1 || culprit > numPlayers)) ? 1 : culprit;
 
     lua_getglobal(s_L, "_XTechGlobalEvents");
     if(lua_istable(s_L, -1))
@@ -6193,12 +6210,12 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
                     lua_pushvalue(s_L, -1); // keep token copy
                     lua_insert(s_L, -3);    // stack: tok_copy, fn, tok
                     pushNPC(s_L, npcIdx);
-                    int luaReason = (reason == 1 && culprit >= 1 && culprit <= numPlayers && Player[culprit].SpinJump) ? 8 : reason;
+                    int luaReason = (passReason == 1 && passCulprit >= 1 && passCulprit <= numPlayers && Player[passCulprit].SpinJump) ? 8 : passReason;
                     lua_pushinteger(s_L, luaReason);
-                    if((reason == 1 || reason == 7 || reason == 8 || reason == 10) && culprit >= 1 && culprit <= numPlayers)
-                        pushPlayer(s_L, culprit);
-                    else if((reason == 3 || reason == 4 || reason == 5) && culprit >= 1 && culprit <= numNPCs)
-                        pushNPC(s_L, culprit);
+                    if((passReason == 1 || passReason == 7 || passReason == 8 || passReason == 10) && passCulprit >= 1 && passCulprit <= numPlayers)
+                        pushPlayer(s_L, passCulprit);
+                    else if((passReason == 3 || passReason == 4 || passReason == 5) && passCulprit >= 1 && passCulprit <= numNPCs)
+                        pushNPC(s_L, passCulprit);
                     else
                         lua_pushnil(s_L);
                     if(lua_pcall(s_L, 4, 0, 0) != 0)
@@ -6253,7 +6270,7 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
         // Respect NoIceBall and let Iceball freeze pass through to NPCHit
         if((reason == 3 || reason == 4 || reason == 5) && culprit >= 1 && culprit <= numNPCs && NPC[culprit].Type == NPCID_PLR_ICEBALL)
         {
-            if(NPCTraits[id].NoIceBall) return true;
+            if(NPCTraits[id].NoIceBall || isChuckEnemyId(id)) { PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location); return true; }
             return false;
         }
         // Respect NoFireBall on Fireball hit
@@ -7010,6 +7027,9 @@ void onNpcSwapped(int dstIdx, int srcIdx)
 
     s_npcMemExtra[dstIdx] = std::move(s_npcMemExtra[srcIdx]);
     s_npcMemExtra[srcIdx].clear();
+    s_npcFloatAi1.erase(srcIdx);
+    s_npcFloatAi2.erase(srcIdx);
+    s_npcChuckInit[srcIdx] = false;
 
     if(s_L)
         refFree(s_L, s_npcDataRef[dstIdx]);
