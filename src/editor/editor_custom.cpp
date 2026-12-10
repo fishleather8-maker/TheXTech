@@ -1606,29 +1606,31 @@ void Load(XTechTranslate* translate)
     }
 
 
-    // Register Custom Lua NPCs (313..352 and SMBX2 751..910) in Editor
+    // Register ALL Custom Lua NPCs (313..1000) in Editor in clean 50-ID groups
     {
         uint8_t custom_cat = npc_families.empty() ? 0 : npc_families.back().category;
-        auto addRange = [&](int rStart, int rEnd, const char* keyPrefix) {
-            int part = 1;
-            for(int start_id = rStart; start_id <= rEnd; start_id += 20, ++part)
-            {
-                int end_id = std::min(start_id + 19, rEnd);
-                npc_families.emplace_back();
-                ItemFamily& cf = npc_families.back();
-                cf.name = fmt::sprintf_ne("Lua %d-%d", start_id, end_id);
-                cf.category = custom_cat;
-                cf.icon = (int16_t)start_id;
-                cf.is_misc = false;
-                for(int id = start_id; id <= end_id; ++id)
-                    cf.types.emplace_back(id);
-                cf.make_layout_pods();
-                npc_family_keys.push_back(fmt::sprintf_ne("%s_%d", keyPrefix, part));
-            }
+        auto addGroup = [&](int start_id, int end_id, const char* keyName) {
+            if(npc_families.size() >= 254)
+                return;
+            npc_families.emplace_back();
+            ItemFamily& cf = npc_families.back();
+            cf.name = fmt::sprintf_ne("Lua %d-%d", start_id, end_id);
+            cf.category = custom_cat;
+            cf.icon = (int16_t)start_id;
+            cf.is_misc = false;
+            for(int id = start_id; id <= end_id; ++id)
+                cf.types.emplace_back(id);
+            cf.make_layout_pods();
+            npc_family_keys.push_back(keyName);
         };
-        addRange(firstCustomNPCType, 352, "custom_lua");
-        addRange(691, 750, "smbx2_pre");
-        addRange(751, 910, "smbx2_lua");
+        if(firstCustomNPCType <= 350)
+            addGroup(firstCustomNPCType, 350, "custom_lua_1");
+        int part = 2;
+        for(int start_id = std::max(firstCustomNPCType, 351); start_id <= maxNPCType; start_id += 50, ++part)
+        {
+            int end_id = std::min(start_id + 49, maxNPCType);
+            addGroup(start_id, end_id, fmt::sprintf_ne("custom_lua_%d", part).c_str());
+        }
     }
 
     // process NPCs

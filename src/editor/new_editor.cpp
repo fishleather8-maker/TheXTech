@@ -588,31 +588,75 @@ void EditorScreen::UpdateNPCScreen(CallMode mode)
         m_special_page = SPECIAL_PAGE_NONE;
     }
 
-    // Page selector
+    // Page selector (with safe up/down scroll if total pages exceed screen height)
     int last_category = -1;
-    int index = 0;
+    int totalPages = (int)EditorCustom::npc_pages.size();
+    int reserveBottom = (m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS) ? 1 : 0;
+    int maxSlots = std::max(1, (e_ScreenH - 44) / 40 - reserveBottom);
+    static int s_npcPageScroll = 0;
 
-    for(const EditorCustom::ItemPage_t& page : EditorCustom::npc_pages)
+    if(totalPages <= maxSlots)
     {
-        if(page.category != last_category)
+        s_npcPageScroll = 0;
+        int index = 0;
+        for(const EditorCustom::ItemPage_t& page : EditorCustom::npc_pages)
         {
-            last_category = page.category;
+            if(page.category != last_category)
+            {
+                last_category = page.category;
 
-            if(mode == CallMode::Render && index != 0)
-                XRender::renderRect(0, 40 + -2 + (40 * index), 40, 4, XTColorF(0.25_n, 0.0_n, 0.5_n), true);
+                if(mode == CallMode::Render && index != 0)
+                    XRender::renderRect(0, 40 + -2 + (40 * index), 40, 4, XTColorF(0.25_n, 0.0_n, 0.5_n), true);
+            }
+
+            index++;
+
+            if(UpdateNPCButton(mode, 4, 4 + (40 * index), NPCID(page.icon), m_NPC_page == index))
+                m_NPC_page = index;
         }
 
-        index++;
+        if(m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS && mode == CallMode::Render)
+            XRender::renderRect(0, (40 * index) + 40 + -2, 40, 4, XTColorF(0.25_n, 0.0_n, 0.5_n), true);
 
-        if(UpdateNPCButton(mode, 4, 4 + (40 * index), NPCID(page.icon), m_NPC_page == index))
-            m_NPC_page = index;
+        if(m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS && UpdateNPCButton(mode, 4, 4 + (40 * index) + 40, NPCID_COIN_S3, m_NPC_page == -1))
+            m_NPC_page = -1;
     }
+    else
+    {
+        int visSlots = std::max(1, maxSlots - 2);
+        int maxScroll = std::max(0, totalPages - visSlots);
+        if(s_npcPageScroll < 0) s_npcPageScroll = 0;
+        if(s_npcPageScroll > maxScroll) s_npcPageScroll = maxScroll;
 
-    if(m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS && mode == CallMode::Render)
-        XRender::renderRect(0, (40 * index) + 40 + -2, 40, 4, XTColorF(0.25_n, 0.0_n, 0.5_n), true);
+        if(UpdateButton(mode, 4, 44, GFX.EIcons, false, 0, 32 * Icon::up, 32, 32))
+            s_npcPageScroll = std::max(0, s_npcPageScroll - 1);
 
-    if(m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS && UpdateNPCButton(mode, 4, 4 + (40 * index) + 40, NPCID_COIN_S3, m_NPC_page == -1))
-        m_NPC_page = -1;
+        int drawSlot = 0;
+        for(int pIdx = s_npcPageScroll; pIdx < totalPages && drawSlot < visSlots; ++pIdx, ++drawSlot)
+        {
+            const EditorCustom::ItemPage_t& page = EditorCustom::npc_pages[pIdx];
+            int pageNum = pIdx + 1;
+            int tabY = 44 + 40 * (drawSlot + 1);
+            if(page.category != last_category)
+            {
+                last_category = page.category;
+                if(mode == CallMode::Render && drawSlot != 0)
+                    XRender::renderRect(0, tabY - 2, 40, 4, XTColorF(0.25_n, 0.0_n, 0.5_n), true);
+            }
+            if(UpdateNPCButton(mode, 4, tabY, NPCID(page.icon), m_NPC_page == pageNum))
+                m_NPC_page = pageNum;
+        }
+
+        int downY = 44 + 40 * (visSlots + 1);
+        if(UpdateButton(mode, 4, downY, GFX.EIcons, false, 0, 32 * Icon::down, 32, 32))
+            s_npcPageScroll = std::min(maxScroll, s_npcPageScroll + 1);
+
+        if(m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS && mode == CallMode::Render)
+            XRender::renderRect(0, downY + 38, 40, 4, XTColorF(0.25_n, 0.0_n, 0.5_n), true);
+
+        if(m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS && UpdateNPCButton(mode, 4, downY + 40, NPCID_COIN_S3, m_NPC_page == -1))
+            m_NPC_page = -1;
+    }
 
 
     if(m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS && mode == CallMode::Render)
