@@ -1451,6 +1451,8 @@ static int l_npc_mem(lua_State* L)
     case 0xF8: if(isSet) n.Special2 = (vbint_t)inVal; return retVal(n.Special2);
     case 0x12A: if(isSet) n.TimeLeft = (vbint_t)inVal; return retVal(n.TimeLeft);
     case 0x12C: if(isSet) n.HoldingPlayer = (vbint_t)inVal; return retVal(n.HoldingPlayer);
+    case 0x12E: if(isSet) n.CantHurt = (vbint_t)inVal; return retVal(n.CantHurt);
+    case 0x130: if(isSet) n.CantHurtPlayer = (vbint_t)inVal; return retVal(n.CantHurtPlayer);
     case 0x136: if(isSet) n.Projectile = (inVal != 0); return retVal(n.Projectile ? 1 : 0);
     case 0x138: if(isSet) n.Effect = static_cast<decltype(n.Effect)>((int)inVal); return retVal((int)n.Effect);
     case 0x13C: if(isSet) n.CantHurt = (vbint_t)inVal; return retVal(n.CantHurt);
@@ -1550,6 +1552,11 @@ static int l_npc_index(lua_State* L)
             lua_newtable(L);
             lua_newtable(L);
             lua_setfield(L, -2, "_basegame");
+            lua_newtable(L);
+            lua_pushnumber(L, 128); lua_setfield(L, -2, "ledgeSeekRange");
+            lua_pushnumber(L, 0.5); lua_setfield(L, -2, "ledgeJumpChance");
+            lua_pushboolean(L, 0); lua_setfield(L, -2, "regularJumpNoBlockCollision");
+            lua_setfield(L, -2, "_settings");
             lua_pushvalue(L, -1);
             s_npcDataRef[rIdx] = refMake(L);
         }
@@ -1562,6 +1569,18 @@ static int l_npc_index(lua_State* L)
                 lua_pop(L, 1);
                 lua_newtable(L);
                 lua_setfield(L, -2, "_basegame");
+            }
+            else
+                lua_pop(L, 1);
+            lua_getfield(L, -1, "_settings");
+            if(lua_isnil(L, -1))
+            {
+                lua_pop(L, 1);
+                lua_newtable(L);
+                lua_pushnumber(L, 128); lua_setfield(L, -2, "ledgeSeekRange");
+                lua_pushnumber(L, 0.5); lua_setfield(L, -2, "ledgeJumpChance");
+                lua_pushboolean(L, 0); lua_setfield(L, -2, "regularJumpNoBlockCollision");
+                lua_setfield(L, -2, "_settings");
             }
             else
                 lua_pop(L, 1);
@@ -2845,6 +2864,7 @@ static int l_Effect_spawn(lua_State* L)
             bool hasFrames = false, isFireballAI = false, isArcAI = false, centerAlign = false;
             double prio = -5.0;
             std::string txtPath = resolveFileAny("effect-" + std::to_string(id) + ".txt", true);
+            if(id == 262 && txtPath.empty()) { framestyle = 1; isArcAI = true; framespeed = 65; }
             if(!txtPath.empty())
             {
                 if(FILE* fp = std::fopen(txtPath.c_str(), "r"))
@@ -3728,6 +3748,10 @@ RNG = {
     randomEntry = function(tbl)
         if type(tbl) ~= 'table' or #tbl == 0 then return nil end
         return tbl[math.random(1, #tbl)]
+    end,
+    irandomEntry = function(tbl)
+        if type(tbl) ~= 'table' or #tbl == 0 then return nil end
+        return tbl[math.random(1, #tbl)]
     end
 }
 
@@ -3969,9 +3993,13 @@ local _npcBoolKeys = {
 local _vanillaCoins = {[10]=true,[33]=true,[88]=true,[103]=true,[138]=true,[152]=true,[251]=true,[252]=true,[253]=true,[258]=true,[274]=true}
 local _vanillaPowerups = {[9]=true,[14]=true,[34]=true,[169]=true,[170]=true,[182]=true,[183]=true,[184]=true,[185]=true,[249]=true,[250]=true,[264]=true,[273]=true,[277]=true}
 local function _newNpcCfg(id)
-    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,speed=(id == 846) and 1 or 8,iscoin=_vanillaCoins[id] or false}, {
-        __index = function(_, k)
-            if type(k) == "string" and _npcBoolKeys[string.lower(k)] then return false end
+    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,framestyle=0,holdframes=30,speed=(id == 846) and 1 or 8,iscoin=_vanillaCoins[id] or false}, {
+        __index = function(t, k)
+            if type(k) == "string" then
+                local v = rawget(t, string.lower(k))
+                if v ~= nil then return v end
+                if _npcBoolKeys[string.lower(k)] then return false end
+            end
             return 0
         end
     })
@@ -3980,7 +4008,10 @@ NPC.config = setmetatable({}, {
     __call = function(_, id, tbl)
         if id and type(tbl) == "table" then
             if not _npcCfgStore[id] then _npcCfgStore[id] = _newNpcCfg(id) end
-            for k, v in pairs(tbl) do _npcCfgStore[id][k] = v end
+            for k, v in pairs(tbl) do
+                _npcCfgStore[id][k] = v
+                if type(k) == "string" then _npcCfgStore[id][string.lower(k)] = v end
+            end
             _npcCfgFn(id, tbl)
         end
     end,
