@@ -112,6 +112,9 @@ struct NpcCallbacks
     bool powerup = false;
     bool isInteractable = false;
     bool hasHarmTypes = false;
+    bool unhittable = false;
+    bool canProjUsedHarm = false;
+    bool canHeldHarm = false;
     bool canJumpHarm = true;
     bool canProjHarm = true;
     bool canTailHarm = true;
@@ -2103,6 +2106,7 @@ static int l_NPC_spawn(lua_State* L)
     double y = luaL_checknumber(L, 3);
     int sec = (lua_gettop(L) >= 4 && !lua_isnil(L, 4)) ? (int)lua_tointeger(L, 4) : (numPlayers >= 1 ? (int)Player[1].Section : 0);
     bool centered = (lua_gettop(L) >= 6 && !lua_isnil(L, 6)) ? (lua_toboolean(L, 6) != 0) : false;
+    bool respawn = (lua_gettop(L) >= 5 && lua_isboolean(L, 5)) ? (lua_toboolean(L, 5) != 0) : false;
     int dir = -1;
     if(lua_gettop(L) >= 5 && lua_isnumber(L, 5)) dir = (int)lua_tointeger(L, 5);
 
@@ -2113,7 +2117,7 @@ static int l_NPC_spawn(lua_State* L)
     NPC[idx] = NPC_t();
     auto& n = NPC[idx];
     n.Type = NPCID(id);
-    n.DefaultType = n.Type;
+    n.DefaultType = respawn ? n.Type : NPCID_NULL;
     n.Location.Width = (num_t)NPCTraits[id].TWidth;
     n.Location.Height = (num_t)NPCTraits[id].THeight;
     if(centered)
@@ -2313,7 +2317,7 @@ static int l_NPC_setHarmTypes(lua_State* L)
     if(id < 1 || id > maxNPCType || !lua_istable(L, 2)) return 0;
     NpcCallbacks& cb = s_npcCallbacks[id];
     cb.hasHarmTypes = true;
-    cb.canJumpHarm = cb.canProjHarm = cb.canTailHarm = cb.canSwordHarm = cb.canSpinHarm = cb.canBelowHarm = false;
+    cb.canJumpHarm = cb.canProjHarm = cb.canProjUsedHarm = cb.canHeldHarm = cb.canTailHarm = cb.canSwordHarm = cb.canSpinHarm = cb.canBelowHarm = false;
     int len = (int)lua_objlen(L, 2);
     for(int i = 1; i <= len; ++i)
     {
@@ -2322,12 +2326,20 @@ static int l_NPC_setHarmTypes(lua_State* L)
         lua_pop(L, 1);
         if(ht == 1) cb.canJumpHarm = true;
         else if(ht == 2) cb.canBelowHarm = true;
-        else if(ht == 3 || ht == 4) cb.canProjHarm = true;
+        else if(ht == 3) cb.canProjHarm = true;
+        else if(ht == 4) cb.canProjUsedHarm = true;
+        else if(ht == 5) cb.canHeldHarm = true;
         else if(ht == 8) cb.canSpinHarm = true;
         else if(ht == 7) cb.canTailHarm = true;
         else if(ht == 10 || ht == 11) cb.canSwordHarm = true;
-        else if(ht == 5) cb.canProjHarm = true;
     }
+    return 0;
+}
+
+static int l_NPC_setUnhittable(lua_State* L)
+{
+    int id = (int)luaL_checkinteger(L, 1);
+    if(id >= 1 && id <= maxNPCType) s_npcCallbacks[id].unhittable = true;
     return 0;
 }
 
@@ -3615,6 +3627,7 @@ static void registerAPI(lua_State* L)
     regFn(L, "register", l_NPC_register);
     regFn(L, "config", l_NPC_config);
     regFn(L, "setHarmTypes", l_NPC_setHarmTypes);
+    regFn(L, "setUnhittable", l_NPC_setUnhittable);
     lua_setglobal(L, "NPC");
 
     // Block namespace
@@ -4873,6 +4886,7 @@ function npcManager.registerDefines(id, defs)
         for _, d in ipairs(defs) do
             if d == NPC.UNHITTABLE then
                 _XTechNonHittableSet[id] = true
+                if NPC.setUnhittable then NPC.setUnhittable(id) end
                 for i = #NPC.HITTABLE, 1, -1 do
                     if NPC.HITTABLE[i] == id then table.remove(NPC.HITTABLE, i) end
                 end
@@ -6304,7 +6318,7 @@ bool hasCustomNpcScript(int id)
 
 void onTickNPC(int npcIdx)
 {
-    if(!s_L || npcIdx < 1 || npcIdx > numNPCs) return;
+    if(!s_L || npcIdx < 1 || npcIdx > numNPCs || NPC[npcIdx].Killed != 0) return;
     int id = (int)NPC[npcIdx].Type;
 
     if(s_npcLastType[npcIdx] != id)
@@ -6497,22 +6511,36 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
             if(NPCTraits[id].NoIceBall || isChuckEnemyId(id)) { PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location); return true; }
             return false;
         }
-        // Respect NoFireBall on Fireball hit
-        if((reason == 3 || reason == 4 || reason == 5) && culprit >= 1 && culprit <= numNPCs && NPC[culprit].Type == NPCID_PLR_FIREBALL && NPCTraits[id].NoFireBall)
+        bool isNpcBlock = (NPCTraits[id].IsABlock || NPCTraits[id].MovesPlayer || NPCTraits[id].CanWalkOn);
+        bool isUnhittable = (it != s_npcCallbacks.end() && it->second.unhittable);
+        bool hasExplicitHarm = (it != s_npcCallbacks.end() && it->second.hasHarmTypes);
+        if(isUnhittable || NPC[npcIdx].Inert || (!hasExplicitHarm && (isNpcBlock || NPCTraits[id].WontHurt || (it != s_npcCallbacks.end() && it->second.isInteractable))))
             return true;
+
+        // Respect NoFireBall on Fireball hits (vanilla + custom fireballs)
+        if((reason == 3 || reason == 4 || reason == 5) && NPCTraits[id].NoFireBall)
+        {
+            int ct = (culprit >= 1 && culprit <= numNPCs) ? (int)NPC[culprit].Type : 0;
+            if(culprit <= 0 || ct == NPCID_PLR_FIREBALL || ct == NPCID_PET_FIRE || ct == 754 || ct == 755 || ct == 789 || ct == 889 || ct == 900)
+            {
+                PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location);
+                return true;
+            }
+        }
 
         int checkReason = (reason == 1 && culprit >= 1 && culprit <= numPlayers && Player[culprit].SpinJump) ? 8 : reason;
         bool allow = true;
-        if(it != s_npcCallbacks.end() && it->second.hasHarmTypes)
+        if(hasExplicitHarm)
         {
             const auto& cb = it->second;
             if(checkReason == 1) allow = cb.canJumpHarm;
             else if(checkReason == 2) allow = cb.canBelowHarm;
-            else if(checkReason == 3 || checkReason == 4) allow = cb.canProjHarm;
+            else if(checkReason == 3) allow = cb.canProjHarm;
+            else if(checkReason == 4) allow = cb.canProjUsedHarm;
+            else if(checkReason == 5) allow = cb.canHeldHarm;
             else if(checkReason == 8) allow = cb.canSpinHarm;
             else if(checkReason == 7) allow = cb.canTailHarm;
             else if(checkReason == 10 || checkReason == 11) allow = cb.canSwordHarm;
-            else if(checkReason == 5) allow = (cb.canProjHarm || cb.canTailHarm);
         }
         if(!allow) return true;
 
@@ -6533,7 +6561,7 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
 
 void onDrawNPC(int npcIdx)
 {
-    if(!s_L || npcIdx < 1 || npcIdx > numNPCs) return;
+    if(!s_L || npcIdx < 1 || npcIdx > numNPCs || NPC[npcIdx].Killed != 0) return;
     int id = (int)NPC[npcIdx].Type;
     auto it = s_npcCallbacks.find(id);
     if(it != s_npcCallbacks.end() && it->second.onDraw != XTECH_NOREF)
@@ -6608,6 +6636,13 @@ bool onKillNPC(int npcIdx, int reason)
         lua_pop(s_L, 1);
     if(s_npcUid[npcIdx] != 0) s_uidToIdx.erase(s_npcUid[npcIdx]);
     s_npcUid[npcIdx] = 0;
+    refFree(s_L, s_npcDataRef[npcIdx]);
+    s_npcMemExtra[npcIdx].clear();
+    s_npcFloatAi1.erase(npcIdx);
+    s_npcFloatAi2.erase(npcIdx);
+    s_npcChuckInit[npcIdx] = false;
+    s_npcInited[npcIdx] = false;
+    s_npcLastType[npcIdx] = 0;
     return false;
 }
 
@@ -7256,8 +7291,22 @@ void drawWorldCustomHud(int screenLeft, int screenTop, int screenW)
 
 void onNpcSwapped(int dstIdx, int srcIdx)
 {
-    if(dstIdx == srcIdx || dstIdx < 1 || srcIdx < 1 || dstIdx > maxNPCs || srcIdx > maxNPCs)
+    if(dstIdx < 1 || srcIdx < 1 || dstIdx > maxNPCs || srcIdx > maxNPCs)
         return;
+    if(dstIdx == srcIdx)
+    {
+        if(s_npcUid[dstIdx] != 0) s_uidToIdx.erase(s_npcUid[dstIdx]);
+        s_npcUid[dstIdx] = 0;
+        s_npcInited[dstIdx] = false;
+        s_npcLastType[dstIdx] = 0;
+        s_npcMemExtra[dstIdx].clear();
+        s_npcFloatAi1.erase(dstIdx);
+        s_npcFloatAi2.erase(dstIdx);
+        s_npcChuckInit[dstIdx] = false;
+        if(s_L) refFree(s_L, s_npcDataRef[dstIdx]);
+        else s_npcDataRef[dstIdx] = XTECH_NOREF;
+        return;
+    }
 
     if(s_npcUid[dstIdx] != 0)
         s_uidToIdx.erase(s_npcUid[dstIdx]);
@@ -7275,8 +7324,9 @@ void onNpcSwapped(int dstIdx, int srcIdx)
 
     s_npcMemExtra[dstIdx] = std::move(s_npcMemExtra[srcIdx]);
     s_npcMemExtra[srcIdx].clear();
-    s_npcFloatAi1.erase(srcIdx);
-    s_npcFloatAi2.erase(srcIdx);
+    { auto f1 = s_npcFloatAi1.find(srcIdx); if(f1 != s_npcFloatAi1.end()) { s_npcFloatAi1[dstIdx] = f1->second; s_npcFloatAi1.erase(f1); } else s_npcFloatAi1.erase(dstIdx); }
+    { auto f2 = s_npcFloatAi2.find(srcIdx); if(f2 != s_npcFloatAi2.end()) { s_npcFloatAi2[dstIdx] = f2->second; s_npcFloatAi2.erase(f2); } else s_npcFloatAi2.erase(dstIdx); }
+    s_npcChuckInit[dstIdx] = s_npcChuckInit[srcIdx];
     s_npcChuckInit[srcIdx] = false;
 
     if(s_L)
