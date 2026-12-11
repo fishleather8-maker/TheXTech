@@ -2287,7 +2287,7 @@ static int l_NPC_config(lua_State* L)
     getBool("nohurt", [&](bool v){ t.WontHurt = v; });
     getBool("isbonus", [&](bool v){ t.IsABonus = v; if(v) t.WontHurt = true; });
     getBool("powerup", [&](bool v){ cb.powerup = v; if(v) { t.IsABonus = true; t.WontHurt = true; } });
-    getBool("isinteractable", [&](bool v){ cb.isInteractable = v; if(v) t.WontHurt = true; });
+    getBool("isinteractable", [&](bool v){ cb.isInteractable = v; if(v) { t.WontHurt = true; if(id == 864) t.IsABonus = true; } });
     getBool("dontmove", [&](bool v){ cb.dontMove = v; });
     getBool("iswalker", [&](bool v){ cb.isWalker = v; });
     getBool("isstationary", [&](bool v){ if(v) { t.Speedvar = dToNumf(0.0); cb.isWalker = false; } });
@@ -3397,7 +3397,7 @@ static int l_require(lua_State* L)
                          modName == "npcs/AI/starman" ||
                          modName == "npcs/ai/starcoin" || modName == "npcs/AI/starcoin" ||
                          modName == "playerManager" || modName == "npcs/AI/goalTape" ||
-                         modName == "blocks/ai/clearpipe" || modName == "blocks/AI/clearpipe" || modName == "npcs/AI/clearpipeNPC" || modName == "npcs/ai/clearpipeNPC");
+                         modName == "blocks/ai/clearpipe" || modName == "blocks/AI/clearpipe" || modName == "npcs/AI/clearpipeNPC" || modName == "npcs/ai/clearpipeNPC" || modName == "characters/klonoa");
 
     lua_getfield(L, LUA_REGISTRYINDEX, "_XTechLoaded");
     if(lua_isnil(L, -1))
@@ -5615,6 +5615,7 @@ local mods = {
     ["blocks/ai/clearpipe"] = { registerNPC = function(id) if NPC.config[id] then NPC.config[id].useclearpipe = true end end, unregisterNPC = function(id) if NPC.config[id] then NPC.config[id].useclearpipe = false end end, registerPipe = function() end },
     ["blocks/AI/clearpipe"] = { registerNPC = function(id) if NPC.config[id] then NPC.config[id].useclearpipe = true end end, unregisterNPC = function(id) if NPC.config[id] then NPC.config[id].useclearpipe = false end end, registerPipe = function() end },
     ["npcs/AI/clearpipeNPC"] = { onTickFunctions = {}, onDrawFunctions = {} },
+    ["characters/klonoa"] = { UngrabableNPCs = {} },
     ["npcs/ai/clearpipeNPC"] = { onTickFunctions = {}, onDrawFunctions = {} },
     ["npcs/AI/starman"] = { ignore = {} },
     ["npcs/ai/starcoin"] = { collect = function() end },
@@ -6570,6 +6571,19 @@ bool onKillNPC(int npcIdx, int reason)
     if(cancelled) return true;
 
     int id = (int)NPC[npcIdx].Type;
+    if(id == 864 && reason == 9)
+    {
+        const auto& nl = NPC[npcIdx].Location;
+        double nx1 = numToD(nl.X), ny1 = numToD(nl.Y), nx2 = nx1 + numToD(nl.Width), ny2 = ny1 + numToD(nl.Height);
+        for(int pi = 1; pi <= numPlayers; ++pi)
+        {
+            const auto& pl = Player[pi];
+            if(pl.Dead || pl.TimeToLive > 0 || pl.Immune > 0 || pl.Effect != PLREFF_NORMAL) continue;
+            double px1 = numToD(pl.Location.X), py1 = numToD(pl.Location.Y), px2 = px1 + numToD(pl.Location.Width), py2 = py1 + numToD(pl.Location.Height);
+            if(px1 < nx2 && px2 > nx1 && py1 < ny2 && py2 > ny1)
+                PlayerHurt(pi);
+        }
+    }
     auto it = s_npcCallbacks.find(id);
     if(it != s_npcCallbacks.end() && it->second.onKill != XTECH_NOREF)
     {
@@ -6695,6 +6709,15 @@ bool canGrabShell() { return s_grabShellEnabled; }
 bool onCollectNPC(int npcIdx, int plrIdx)
 {
     if(!s_L || npcIdx < 1 || npcIdx > numNPCs || plrIdx < 1 || plrIdx > numPlayers) return false;
+    if(NPC[npcIdx].Type == 864)
+    {
+        if(NPC[npcIdx].Killed == 0)
+        {
+            NPC[npcIdx].Killed = 9;
+            NPCQueues::Killed.push_back(npcIdx);
+        }
+        return true;
+    }
     bool cancelled = false;
     lua_getglobal(s_L, "_XTechGlobalEvents");
     if(lua_istable(s_L, -1))
