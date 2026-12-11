@@ -247,7 +247,7 @@ static void ensureGlobalDirsCached()
     s_cachedAppPath = AppPath;
     s_globalDirs.clear();
     s_subDirCache.clear();
-    static const char* folders[] = {"", "scripts/", "scripts/npcs/", "LuaScriptsLib/", "powerups/", "graphics/npc/", "npc/", "sound/", "sounds/"};
+    static const char* folders[] = {"", "scripts/", "LuaScriptsLib/", "powerups/", "graphics/npc/", "npc/", "sound/", "sounds/"};
     for(const char* fld : folders)
     {
         auto d = std::make_unique<DirListCI>();
@@ -3010,7 +3010,7 @@ static int l_Effect_spawn(lua_State* L)
                 if(frames == 1) framespeed = lifetime;
             }
             if(frames == 1 && lifetime > 0) framespeed = lifetime;
-            else if(isArcAI && !hasFrames && frames == 1) framespeed = 65;
+            else if(isArcAI && frames == 1 && lifetime <= 0) framespeed = 65;
             if(variant < 1) variant = 1;
             if(variant > variants) variant = ((variant - 1) % variants) + 1;
             lua_getglobal(L, "_XTechSpawnCustomEffect");
@@ -6193,6 +6193,7 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
         if(NPC[npcIdx].Special <= 0) { NPC[npcIdx].Special = 3; s_npcFloatAi1[npcIdx] = 3.0; }
     }
     if(isChuckEnemyId(chuckId) && reason == 7) { PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location); return true; }
+    if(isChuckEnemyId(chuckId) && (reason == 3 || reason == 4 || reason == 5) && culprit >= 1 && culprit <= numNPCs && NPC[culprit].Type == NPCID_PLR_FIREBALL) { PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location); return true; }
     int passReason = (isChuckEnemyId(chuckId) && reason == 7) ? 1 : reason;
     int passCulprit = (isChuckEnemyId(chuckId) && reason == 7 && (culprit < 1 || culprit > numPlayers)) ? 1 : culprit;
 
