@@ -1676,10 +1676,10 @@ static int l_npc_newindex(lua_State* L)
     auto& n = NPC[rIdx];
 
     if(strcmp(k, "id") == 0) n.Type = NPCID((int)lua_tointeger(L, 3));
-    else if(strcmp(k, "x") == 0) n.Location.X = dToNum(lua_tonumber(L, 3));
-    else if(strcmp(k, "y") == 0) n.Location.Y = dToNum(lua_tonumber(L, 3));
-    else if(strcmp(k, "width") == 0) n.Location.Width = dToNum(lua_tonumber(L, 3));
-    else if(strcmp(k, "height") == 0) n.Location.Height = dToNum(lua_tonumber(L, 3));
+    else if(strcmp(k, "x") == 0) { n.Location.X = dToNum(lua_tonumber(L, 3)); treeNPCUpdate(rIdx); }
+    else if(strcmp(k, "y") == 0) { n.Location.Y = dToNum(lua_tonumber(L, 3)); treeNPCUpdate(rIdx); }
+    else if(strcmp(k, "width") == 0) { n.Location.Width = dToNum(lua_tonumber(L, 3)); treeNPCUpdate(rIdx); }
+    else if(strcmp(k, "height") == 0) { n.Location.Height = dToNum(lua_tonumber(L, 3)); treeNPCUpdate(rIdx); }
     else if(strcmp(k, "speedX") == 0) n.Location.SpeedX = dToNum(lua_tonumber(L, 3));
     else if(strcmp(k, "speedY") == 0) n.Location.SpeedY = dToNum(lua_tonumber(L, 3));
     else if(strcmp(k, "direction") == 0) n.Direction = (vbint_t)lua_tointeger(L, 3);
