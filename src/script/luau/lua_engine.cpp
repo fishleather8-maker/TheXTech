@@ -115,6 +115,7 @@ struct NpcCallbacks
     bool canJumpHarm = true;
     bool canProjHarm = true;
     bool canTailHarm = true;
+    bool canSwordHarm = true;
     bool canSpinHarm = true;
     bool canBelowHarm = true;
 };
@@ -1143,6 +1144,7 @@ static int l_plr_index(lua_State* L)
             refGet(L, s_plrDataRef[slot]);
     }
     else if(strcmp(k, "isMega") == 0) lua_pushboolean(L, 0);
+    else if(strcmp(k, "BlinkTimer") == 0 || strcmp(k, "blinkTimer") == 0) lua_pushinteger(L, (int)p.Immune);
     else if(strcmp(k, "keys") == 0)
     {
         PlrKeysHandle* uk = (PlrKeysHandle*)lua_newuserdata(L, sizeof(PlrKeysHandle));
@@ -1555,6 +1557,8 @@ static int l_npc_index(lua_State* L)
     else if(strcmp(k, "dontMove") == 0) lua_pushboolean(L, s_npcCallbacks[(int)n.Type].dontMove);
     else if(strcmp(k, "noblockcollision") == 0) lua_pushboolean(L, NPCTraits[(int)n.Type].NoClipping);
     else if(strcmp(k, "forcedState") == 0) lua_pushinteger(L, (int)n.Effect);
+    else if(strcmp(k, "forcedCounter1") == 0) lua_pushinteger(L, (int)n.Effect2);
+    else if(strcmp(k, "layerObj") == 0) { lua_newtable(L); lua_pushboolean(L, (n.Layer >= 0 && n.Layer < numLayers) ? Layer[n.Layer].Hidden : n.Hidden); lua_setfield(L, -2, "isHidden"); }
     else if(strcmp(k, "layerName") == 0) lua_pushstring(L, "");
     else if(strcmp(k, "underwater") == 0) lua_pushboolean(L, n.Wet > 0);
     else if(strcmp(k, "data") == 0)
@@ -1699,6 +1703,7 @@ static int l_npc_newindex(lua_State* L)
     else if(strcmp(k, "cantHurt") == 0) n.CantHurt = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "noblockcollision") == 0) NPCTraits[(int)n.Type].NoClipping = (lua_toboolean(L, 3) != 0);
     else if(strcmp(k, "forcedState") == 0) n.Effect = static_cast<decltype(n.Effect)>((int)lua_tointeger(L, 3));
+    else if(strcmp(k, "forcedCounter1") == 0) n.Effect2 = (vbint_t)lua_tointeger(L, 3);
     else
     {
         if(u->uid == 0)
@@ -2308,7 +2313,7 @@ static int l_NPC_setHarmTypes(lua_State* L)
     if(id < 1 || id > maxNPCType || !lua_istable(L, 2)) return 0;
     NpcCallbacks& cb = s_npcCallbacks[id];
     cb.hasHarmTypes = true;
-    cb.canJumpHarm = cb.canProjHarm = cb.canTailHarm = cb.canSpinHarm = cb.canBelowHarm = false;
+    cb.canJumpHarm = cb.canProjHarm = cb.canTailHarm = cb.canSwordHarm = cb.canSpinHarm = cb.canBelowHarm = false;
     int len = (int)lua_objlen(L, 2);
     for(int i = 1; i <= len; ++i)
     {
@@ -2319,7 +2324,9 @@ static int l_NPC_setHarmTypes(lua_State* L)
         else if(ht == 2) cb.canBelowHarm = true;
         else if(ht == 3 || ht == 4) cb.canProjHarm = true;
         else if(ht == 8) cb.canSpinHarm = true;
-        else if(ht == 7 || ht == 10 || ht == 5 || ht == 11) cb.canTailHarm = true;
+        else if(ht == 7) cb.canTailHarm = true;
+        else if(ht == 10 || ht == 11) cb.canSwordHarm = true;
+        else if(ht == 5) cb.canProjHarm = true;
     }
     return 0;
 }
@@ -4040,7 +4047,45 @@ end
 -- SFX.open & SFX.create bound in C++ for real OGG/WAV playback
 
 Graphics.draw = function() end
-Graphics.glDraw = function() end
+Graphics.GL_TRIANGLE_FAN = 6
+Graphics.GL_TRIANGLES = 4
+Graphics.glDraw = function(t)
+    if type(t) ~= "table" or not t.vertexCoords or #t.vertexCoords < 6 then return end
+    local vc = t.vertexCoords
+    local minX, minY, maxX, maxY = vc[1], vc[2], vc[1], vc[2]
+    for i = 3, #vc, 2 do
+        if vc[i] < minX then minX = vc[i] end
+        if vc[i] > maxX then maxX = vc[i] end
+        if vc[i+1] < minY then minY = vc[i+1] end
+        if vc[i+1] > maxY then maxY = vc[i+1] end
+    end
+    local sx, sy, sw, sh = 0, 0, -1, -1
+    if t.texture and type(t.texture) == "table" and t.textureCoords and #t.textureCoords >= 6 then
+        local tc = t.textureCoords
+        local u0, v0, u1, v1 = tc[1], tc[2], tc[1], tc[2]
+        for i = 3, #tc, 2 do
+            if tc[i] < u0 then u0 = tc[i] end
+            if tc[i] > u1 then u1 = tc[i] end
+            if tc[i+1] < v0 then v0 = tc[i+1] end
+            if tc[i+1] > v1 then v1 = tc[i+1] end
+        end
+        local tw = t.texture.width or 0
+        local th = t.texture.height or 0
+        if tw > 0 and th > 0 then
+            sx = math.floor(u0 * tw + 0.5)
+            sy = math.floor(v0 * th + 0.5)
+            sw = math.max(1, math.floor((u1 - u0) * tw + 0.5))
+            sh = math.max(1, math.floor((v1 - v0) * th + 0.5))
+        end
+    end
+    Graphics.drawBox{
+        texture = t.texture, x = minX, y = minY,
+        width = maxX - minX, height = maxY - minY,
+        sourceX = sx, sourceY = sy, sourceWidth = sw, sourceHeight = sh,
+        priority = t.priority or -25, sceneCoords = t.sceneCoords,
+        uniforms = t.uniforms, color = t.color
+    }
+end
 Graphics.drawScreen = function() end
 local _rawLoadImg = Graphics.loadImage
 function Graphics.loadImageResolved(name)
@@ -4121,6 +4166,7 @@ Misc.resolveSoundFile = function(path)
 end
 Misc.cheatBuffer = function() return "" end
 Misc.isPaused = function() return false end
+Misc.isPausedByLua = function() return false end
 Misc.listFiles = function() return {} end
 Misc.listDirectories = function() return {} end
 
@@ -4409,10 +4455,10 @@ end
 
 Sprite = setmetatable({
     align = {
-        CENTER = {x = 0.5, y = 0.5},
-        CENTRE = {x = 0.5, y = 0.5},
-        TOPLEFT = {x = 0, y = 0},
-        BOTTOM = {x = 0.5, y = 1}
+        CENTER = {x = 0.5, y = 0.5, [1] = 0.5, [2] = 0.5},
+        CENTRE = {x = 0.5, y = 0.5, [1] = 0.5, [2] = 0.5},
+        TOPLEFT = {x = 0, y = 0, [1] = 0, [2] = 0},
+        BOTTOM = {x = 0.5, y = 1, [1] = 0.5, [2] = 1}
     },
     box = function(opts) return Sprite(opts) end
 }, {
@@ -4484,6 +4530,11 @@ Color = {
     red = makeColor(1, 0, 0, 1),
     blue = makeColor(0, 0, 1, 1),
     green = makeColor(0, 1, 0, 1),
+    orange = makeColor(1, 0.5, 0, 1),
+    yellow = makeColor(1, 1, 0, 1),
+    purple = makeColor(0.5, 0, 1, 1),
+    pink = makeColor(1, 0.4, 0.7, 1),
+    cyan = makeColor(0, 1, 1, 1),
     fromHexRGB = function(hex)
         local r = math.floor(hex / 65536) % 256
         local g = math.floor(hex / 256) % 256
@@ -4750,7 +4801,7 @@ function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variant
         fireballAI = isFireballAI,
         xOff = xOff or 0,
         yOff = yOff or 0,
-        lifetime = lifetime or 0,
+        lifetime = (lifetime and lifetime > 0) and lifetime or (isArcAI and 65 or 0),
         age = 0,
         isHidden = false,
         realignChildren = function() end,
@@ -4817,7 +4868,18 @@ function npcManager.registerHarmTypes(id, harmTypes, effectMap)
         _XTechNpcDeathEffects[id] = effectMap
     end
 end
-function npcManager.registerDefines(id, defs) end
+function npcManager.registerDefines(id, defs)
+    if id and type(defs) == "table" then
+        for _, d in ipairs(defs) do
+            if d == NPC.UNHITTABLE then
+                _XTechNonHittableSet[id] = true
+                for i = #NPC.HITTABLE, 1, -1 do
+                    if NPC.HITTABLE[i] == id then table.remove(NPC.HITTABLE, i) end
+                end
+            end
+        end
+    end
+end
 local _npcRegisteredEvents = {}
 function npcManager.registerEvent(id, tbl, evtName, fnName)
     if not id or type(tbl) ~= "table" then return end
@@ -5524,7 +5586,9 @@ package = package or { loaded = {} }
 package.loaded = package.loaded or {}
 Colliders = colliders
 Player.getCostume = function() return nil end
+NPC.UNHITTABLE = "UNHITTABLE"
 for i = 1, 1000 do NPC.HITTABLE[i] = i end
+camera = Camera.get()[1]
 
 local mods = {
     ["npcManager"] = npcManager,
@@ -6338,6 +6402,16 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
     }
     if(isChuckEnemyId(chuckId) && reason == 7) { PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location); return true; }
     if(isChuckEnemyId(chuckId) && (reason == 3 || reason == 4 || reason == 5) && culprit >= 1 && culprit <= numNPCs && NPC[culprit].Type == NPCID_PLR_FIREBALL) { PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location); return true; }
+    if(chuckId == 807) {
+        if(reason == 7) { PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location); return true; }
+        if((reason == 3 || reason == 4 || reason == 5) && culprit >= 1 && culprit <= numNPCs) {
+            int ct = (int)NPC[culprit].Type;
+            if(ct == NPCID_PLR_FIREBALL || ct == NPCID_PET_FIRE || ct == NPCID_PLR_ICEBALL || ct == 754 || ct == 864 || ct == 889) {
+                PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location);
+                return true;
+            }
+        }
+    }
     int passReason = (isChuckEnemyId(chuckId) && reason == 7) ? 1 : reason;
     int passCulprit = (isChuckEnemyId(chuckId) && reason == 7 && (culprit < 1 || culprit > numPlayers)) ? 1 : culprit;
 
@@ -6435,7 +6509,9 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
             else if(checkReason == 2) allow = cb.canBelowHarm;
             else if(checkReason == 3 || checkReason == 4) allow = cb.canProjHarm;
             else if(checkReason == 8) allow = cb.canSpinHarm;
-            else if(checkReason == 7 || checkReason == 10 || checkReason == 5 || checkReason == 11) allow = cb.canTailHarm;
+            else if(checkReason == 7) allow = cb.canTailHarm;
+            else if(checkReason == 10 || checkReason == 11) allow = cb.canSwordHarm;
+            else if(checkReason == 5) allow = (cb.canProjHarm || cb.canTailHarm);
         }
         if(!allow) return true;
 
