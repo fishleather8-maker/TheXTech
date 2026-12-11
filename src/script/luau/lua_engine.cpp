@@ -1455,6 +1455,8 @@ static int l_npc_mem(lua_State* L)
     case 0x26: if(isSet) n.TailCD = (uint8_t)inVal; return retVal(n.TailCD);
     case 0x122: if(isSet) n.Killed = (vbint_t)inVal; return retVal(n.Killed);
     case 0x156: if(isSet) n.Immune = (vbint_t)inVal; return retVal(n.Immune);
+    case 0xA8: if(isSet) n.DefaultLocationX = dToNum(inVal); return retVal(numToD(n.DefaultLocationX));
+    case 0xB0: if(isSet) n.DefaultLocationY = dToNum(inVal); return retVal(numToD(n.DefaultLocationY));
     case 0xE0: if(isSet) n.Special2 = (vbint_t)inVal; return retVal(n.Special2);
     case 0xE2: if(isSet) n.Type = NPCID((int)inVal); return retVal((int)n.Type);
     case 0xF0: if(isSet) n.Special = (vbint_t)inVal; return retVal(n.Special);
@@ -2981,8 +2983,8 @@ static int l_Effect_spawn(lua_State* L)
         {
             int frames = 1, framespeed = 4, variants = 1, lifetime = 0, xOff = 0, yOff = 0, framestyle = 0;
             bool hasFrames = false, isFireballAI = false, isArcAI = false, centerAlign = false;
-            double prio = -5.0;
-            bool isDropAI = false;
+            double prio = -5.0, effGrav = -1.0, rotMin = 0.0, rotMax = 0.0, spdYMin = 0.0, spdYMax = 0.0;
+            bool hasRot = false, hasSpdY = false, isDropAI = false;
             std::string txtPath = resolveEffectFile("effect-" + std::to_string(id) + ".txt");
             if(id == 262 && txtPath.empty()) { framestyle = 1; isArcAI = true; framespeed = 65; }
             if(!txtPath.empty())
@@ -3019,7 +3021,12 @@ static int l_Effect_spawn(lua_State* L)
                             if(std::strstr(sval, "AI_DROP")) isDropAI = true;
                         }
                         else if(std::sscanf(line, " framestyle = %d", &val) == 1 && val >= 0) framestyle = val;
-                        else if(std::sscanf(line, " xAlign = %127s", sval) == 1) { if(std::strstr(sval, "CENTER") || std::strstr(sval, "center")) centerAlign = true; }
+                        else if(std::sscanf(line, " xAlign = %127s", sval) == 1) { if(std::strstr(sval, "CENTER") || std::strstr(sval, "center") || std::strstr(sval, "MID") || std::strstr(sval, "mid")) centerAlign = true; }
+                        else if(std::sscanf(line, " gravity = %lf", &dval) == 1) { effGrav = dval; isArcAI = true; }
+                        else if(std::sscanf(line, " rotation = %lf : %lf", &rotMin, &rotMax) == 2) { hasRot = true; }
+                        else if(std::sscanf(line, " rotation = %lf", &rotMin) == 1) { rotMax = rotMin; hasRot = true; }
+                        else if(std::sscanf(line, " speedY = %lf : %lf", &spdYMin, &spdYMax) == 2) { hasSpdY = true; }
+                        else if(std::sscanf(line, " speedY = %lf", &spdYMin) == 1) { spdYMax = spdYMin; hasSpdY = true; }
                         else if(std::sscanf(line, " priority = %lf", &dval) == 1) prio = dval;
                         else if(std::sscanf(line, " priority = %127s", sval) == 1) { if(std::strstr(sval, "BACKGROUND")) prio = -65.0; else if(std::strstr(sval, "FOREGROUND")) prio = -1.0; }
                     }
@@ -3034,6 +3041,8 @@ static int l_Effect_spawn(lua_State* L)
             else if(isArcAI && frames == 1 && lifetime <= 0) framespeed = 65;
             if(variant < 1) variant = 1;
             if(variant > variants) variant = ((variant - 1) % variants) + 1;
+            double rotSpd = hasRot ? (rotMin + (rotMax - rotMin) * ((double)(std::rand() % 1000) / 999.0)) : 0.0;
+            double initSpdY = hasSpdY ? (spdYMin + (spdYMax - spdYMin) * ((double)(std::rand() % 1000) / 999.0)) : 0.0;
             lua_getglobal(L, "_XTechSpawnCustomEffect");
             if(lua_isfunction(L, -1))
             {
@@ -3044,7 +3053,8 @@ static int l_Effect_spawn(lua_State* L)
                 lua_pushinteger(L, framestyle); lua_pushboolean(L, centerAlign ? 1 : 0); lua_pushboolean(L, isArcAI ? 1 : 0);
                 lua_pushinteger(L, xOff); lua_pushinteger(L, yOff); lua_pushinteger(L, lifetime); lua_pushstring(L, pngPath.c_str());
                 lua_pushboolean(L, isDropAI ? 1 : 0);
-                if(lua_pcall(L, 19, 1, 0) != 0) lua_pop(L, 1);
+                lua_pushnumber(L, effGrav); lua_pushnumber(L, rotSpd); lua_pushboolean(L, hasSpdY ? 1 : 0); lua_pushnumber(L, initSpdY);
+                if(lua_pcall(L, 23, 1, 0) != 0) lua_pop(L, 1);
                 else if(lua_istable(L, -1)) return 1;
                 else lua_pop(L, 1);
                 lua_newtable(L);
@@ -3327,11 +3337,19 @@ static int l_camera_newindex(lua_State* L)
 
 static int l_Camera_get(lua_State* L)
 {
+    if(luaL_newmetatable(L, "XTechCamera"))
+    {
+        regFn(L, "__index", l_camera_index);
+        regFn(L, "__newindex", l_camera_newindex);
+    }
+    lua_pop(L, 1);
     lua_newtable(L);
-    lua_pushnumber(L, -numToD(vScreen[1].X)); lua_setfield(L, -2, "x");
-    lua_pushnumber(L, -numToD(vScreen[1].Y)); lua_setfield(L, -2, "y");
-    lua_pushnumber(L, numToD(vScreen[1].Width)); lua_setfield(L, -2, "width");
-    lua_pushnumber(L, numToD(vScreen[1].Height)); lua_setfield(L, -2, "height");
+    lua_newtable(L);
+    luaL_getmetatable(L, "XTechCamera");
+    lua_setmetatable(L, -2);
+    lua_rawseti(L, -2, 1);
+    luaL_getmetatable(L, "XTechCamera");
+    lua_setmetatable(L, -2);
     return 1;
 }
 
@@ -3366,7 +3384,7 @@ static int l_require(lua_State* L)
 
     bool forceBuiltin = (modName == "customPowerups" || modName == "customPowerup" ||
                          modName == "vectr" || modName == "npcs/ai/smallswitch" || modName == "npcs/AI/smallswitch" ||
-                         modName == "npcManager" || modName == "colliders" ||
+                         modName == "npcManager" || modName == "colliders" || modName == "imagic" ||
                          modName == "routine" || modName == "vector" ||
                          modName == "ext/easing" || modName == "easing" ||
                          modName == "npcs/AI/starman" ||
@@ -3912,6 +3930,9 @@ RNG = {
     irandomEntry = function(tbl)
         if type(tbl) ~= 'table' or #tbl == 0 then return nil end
         return tbl[math.random(1, #tbl)]
+    end,
+    randomSign = function()
+        return (math.random(2) == 1) and 1 or -1
     end
 }
 
@@ -4258,7 +4279,14 @@ NPC.PLAYERSOLID_MAP = setmetatable({}, { __index = function(_, id)
 end })
 
 local _SpriteMT = {}
-_SpriteMT.__index = _SpriteMT
+_SpriteMT.__index = function(t, k)
+    if k == "transform" then
+        local tr = { scale = vector.v2(1, 1) }
+        rawset(t, "transform", tr)
+        return tr
+    end
+    return _SpriteMT[k]
+end
 function _SpriteMT:draw(args)
     if args and args.target and args.target._isCaptureBuffer then
         table.insert(args.target._draws, {
@@ -4269,8 +4297,9 @@ function _SpriteMT:draw(args)
         return
     end
     if not self.texture or self.texture == 0 or (type(self.texture) == 'table' and (self.texture.id or 0) == 0) then return end
-    local sx_scale = (self.scale and self.scale.x) or 1
-    local sy_scale = (self.scale and self.scale.y) or 1
+    local sc = (self.transform and self.transform.scale) or self.scale
+    local sx_scale = (sc and sc.x) or 1
+    local sy_scale = (sc and sc.y) or 1
     if math.abs(sx_scale) <= 0.02 or math.abs(sy_scale) <= 0.02 then return end
 
     local baseX = (self.position and self.position.x) or self.x or 0
@@ -4282,8 +4311,12 @@ function _SpriteMT:draw(args)
     local pv = self.align or self.pivot
     local px = (pv and pv.x) or 0
     local py = (pv and pv.y) or 0
-    local dx = baseX + (0.5 - px) * absW
-    local dy = baseY + (0.5 - py) * absH
+    local rad = math.rad(self.rotation or 0)
+    local cosA, sinA = math.cos(rad), math.sin(rad)
+    local ox = (0.5 - px) * absW * sx_scale
+    local oy = (0.5 - py) * absH * sy_scale
+    local dx = baseX + ox * cosA - oy * sinA
+    local dy = baseY + ox * sinA + oy * cosA
 
     local texW = (type(self.texture) == 'table' and self.texture.width) or absW
     local texH = (type(self.texture) == 'table' and self.texture.height) or absH
@@ -4304,6 +4337,8 @@ function _SpriteMT:draw(args)
     else
         frYIdx = math.max(0, math.floor(frArg) - 1)
     end
+    frXIdx = math.max(0, math.min(frXCount - 1, frXIdx))
+    frYIdx = math.max(0, math.min(frYCount - 1, frYIdx))
     local srcX = frXIdx * srcW
     local srcY = frYIdx * srcH
     local drawW = (self.width < 0 and -absW or absW) * sx_scale
@@ -4462,10 +4497,15 @@ function table.join(...)
     for i = 1, select("#", ...) do
         local t = select(i, ...)
         if type(t) == "table" then
-            for k, v in pairs(t) do out[k] = v end
+            for k, v in pairs(t) do
+                if out[k] == nil then out[k] = v end
+            end
         end
     end
     return out
+end
+if not load then
+    function load() return function() return {} end end
 end
 NPC_TFCAUSE_NONE, NPC_TFCAUSE_HIT, NPC_TFCAUSE_AI, NPC_TFCAUSE_SWITCH, NPC_TFCAUSE_CONTAINER, NPC_TFCAUSE_DESPAWN = 0, 1, 2, 3, 4, 5
 directionOffset = directionOffset or { [-1] = 0, [0] = 0, [1] = 7 }
@@ -4663,7 +4703,7 @@ end
 local _XTechNpcDeathEffects = {}
 _XTechCustomEffects = _XTechCustomEffects or {}
 local _customEffImgCache = {}
-function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variants, variant, prio, isFireballAI, hasFrames, framestyle, centerAlign, isArcAI, xOff, yOff, lifetime, pngPath, isDropAI)
+function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variants, variant, prio, isFireballAI, hasFrames, framestyle, centerAlign, isArcAI, xOff, yOff, lifetime, pngPath, isDropAI, effGrav, rotSpd, hasSpdY, initSpdY)
     local img = _customEffImgCache[id]
     if not img then
         img = (pngPath and Graphics.loadImageResolved(pngPath)) or Graphics.loadImageResolved("effect-" .. tostring(id) .. ".png")
@@ -4693,8 +4733,10 @@ function _XTechSpawnCustomEffect(id, x, y, frames, framespeed, centered, variant
         width = fw,
         height = fh,
         speedX = 0,
-        speedY = isArcAI and -5 or (isDropAI and -3.5 or 0),
-        gravity = (isArcAI or isDropAI) and 0.25 or 0,
+        speedY = hasSpdY and initSpdY or (isArcAI and -5 or (isDropAI and -3.5 or 0)),
+        gravity = (effGrav and effGrav >= 0) and effGrav or ((isArcAI or isDropAI) and 0.25 or 0),
+        rotSpeed = rotSpd or 0,
+        angle = 0,
         arcAI = isArcAI,
         dropAI = isDropAI,
         fw = fw,
@@ -4727,6 +4769,7 @@ function _XTechTickCustomEffects()
             if e.arcAI or e.dropAI then e.speedY = math.min(10, (e.speedY or 0) + (e.gravity or 0.25)) end
             e.x = e.x + (e.speedX or 0)
             e.y = e.y + (e.speedY or 0)
+            if e.rotSpeed and e.rotSpeed ~= 0 then e.angle = (e.angle or e.rotation or 0) + e.rotSpeed end
             if e.lifetime and e.lifetime > 0 and (e.frames == 1 or e.framespeed == 0) then
                 e.age = (e.age or 0) + 1
                 e.timer = e.age
@@ -4762,7 +4805,7 @@ function _XTechDrawCustomEffects()
                 col = Color.white .. math.max(0, 1 - (e.timer / math.max(1, e.framespeed)))
             end
             local dirOff = (e.framestyle == 1 and (e.direction or -1) > 0) and e.frames or 0
-            Graphics.drawBox{ texture = e.img, x = e.x + (e.xOff or 0), y = e.y + (e.yOff or 0), sourceX = 0, sourceY = ((e.rowOffset or 0) + dirOff + e.frame) * e.fh, sourceWidth = e.fw, sourceHeight = e.fh, width = e.fw, height = e.fh, centered = e.centerAlign or false, sceneCoords = true, priority = e.priority or -5, color = col }
+            Graphics.drawBox{ texture = e.img, x = e.x + (e.xOff or 0), y = e.y + (e.yOff or 0), sourceX = 0, sourceY = ((e.rowOffset or 0) + dirOff + e.frame) * e.fh, sourceWidth = e.fw, sourceHeight = e.fh, width = e.fw, height = e.fh, rotation = e.angle or e.rotation or 0, centered = e.centerAlign or false, sceneCoords = true, priority = e.priority or -5, color = col }
         end
     end
 end
@@ -4781,7 +4824,7 @@ function npcManager.registerEvent(id, tbl, evtName, fnName)
     local f = tbl[fnName or evtName]
     if type(f) ~= "function" then return end
     local map = {
-        onInitNPC="onInit", onInit="onInit",
+        onInitNPC="onInit", onInit="onInit", onStartNPC="onInit", onStart="onInit",
         onTickNPC="onTick", onTick="onTick",
         onTickEndNPC="onTickEnd", onTickEnd="onTickEnd",
         onDrawNPC="onDraw", onDraw="onDraw",
@@ -4935,7 +4978,7 @@ local function _colBounds(c)
     return c.x, c.y, w, h
 end
 function colliders.Rect(x, y, w, h, rot)
-    return {x=x, y=y, width=w, height=h, type="rect", collide=function(self, o) return colliders.collide(self, o) end}
+    return {x=x, y=y, width=w, height=h, rotation=rot or 0, type="rect", collide=function(self, o) return colliders.collide(self, o) end}
 end
 function colliders.Box(x, y, w, h)
     return {x=x, y=y, width=w, height=h, type="box", collide=function(self, o) return colliders.collide(self, o) end}
@@ -4946,7 +4989,30 @@ end
 function colliders.getHitbox(o)
     return colliders.Box(o.x, o.y, o.width, o.height)
 end
+local function _satRectBox(r, bx, by, bw, bh)
+    local hw, hh = (r.width or 0) * 0.5, (r.height or 0) * 0.5
+    local bhw, bhh = bw * 0.5, bh * 0.5
+    local dx, dy = (bx + bhw) - (r.x or 0), (by + bhh) - (r.y or 0)
+    local rad = math.rad(r.rotation or 0)
+    local ux, uy = math.cos(rad), math.sin(rad)
+    local vx, vy = -uy, ux
+    if math.abs(dx) >= bhw + math.abs(ux * hw) + math.abs(vx * hh) then return false end
+    if math.abs(dy) >= bhh + math.abs(uy * hw) + math.abs(vy * hh) then return false end
+    if math.abs(dx * ux + dy * uy) >= hw + math.abs(ux) * bhw + math.abs(uy) * bhh then return false end
+    if math.abs(dx * vx + dy * vy) >= hh + math.abs(vx) * bhw + math.abs(vy) * bhh then return false end
+    return true
+end
 function colliders.collide(a, b)
+    if a and a.type == "rect" and ((a.rotation or 0) % 180) ~= 0 then
+        local bx, by, bw, bh = _colBounds(b)
+        if not bx then return false end
+        return _satRectBox(a, bx, by, bw, bh)
+    end
+    if b and b.type == "rect" and ((b.rotation or 0) % 180) ~= 0 then
+        local ax, ay, aw, ah = _colBounds(a)
+        if not ax then return false end
+        return _satRectBox(b, ax, ay, aw, ah)
+    end
     local ax, ay, aw, ah = _colBounds(a)
     local bx, by, bw, bh = _colBounds(b)
     if not ax or not bx then return false end
@@ -5489,6 +5555,55 @@ local mods = {
     ["npcs/AI/starman"] = { ignore = {} },
     ["npcs/ai/starcoin"] = { collect = function() end },
     ["npcs/AI/starcoin"] = { collect = function() end },
+    ["imagic"] = {
+        TYPE_BOX = 1, TYPE_CIRCLE = 2, TYPE_TRI = 3, TYPE_POLY = 4, TYPE_BOXBORDER = 5, TYPE_CIRCLEBORDER = 6,
+        TEX_FILL = 1, TEX_PLACE = 2,
+        ALIGN_LEFT = 1, ALIGN_CENTRE = 2, ALIGN_CENTER = 2, ALIGN_RIGHT = 3, ALIGN_TOP = 4, ALIGN_BOTTOM = 5, ALIGN_TOPLEFT = 6,
+        Poly = function(args)
+            args = args or {}
+            local verts = args.verts or args[1] or {}
+            local minX, maxX, minY, maxY = 0, 0, 0, 0
+            if #verts > 0 then
+                minX, maxX = verts[1].x or 0, verts[1].x or 0
+                minY, maxY = verts[1].y or 0, verts[1].y or 0
+                for _, pt in ipairs(verts) do
+                    if (pt.x or 0) < minX then minX = pt.x end
+                    if (pt.x or 0) > maxX then maxX = pt.x end
+                    if (pt.y or 0) < minY then minY = pt.y end
+                    if (pt.y or 0) > maxY then maxY = pt.y end
+                end
+            end
+            local obj = {
+                x = args.x or 0, y = args.y or 0,
+                cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5,
+                width = math.max(1, maxX - minX), height = math.max(1, maxY - minY),
+                rotation = args.rotation or 0,
+                texture = args.texture,
+                scene = (args.sceneCoords ~= false),
+                color = args.color,
+                draw = function(self, dargs)
+                    dargs = dargs or {}
+                    local sc = (dargs.sceneCoords ~= nil) and dargs.sceneCoords or self.scene
+                    local rad = math.rad(self.rotation or 0)
+                    local cosA, sinA = math.cos(rad), math.sin(rad)
+                    local rx = (self.x or 0) + self.cx * cosA - self.cy * sinA
+                    local ry = (self.y or 0) + self.cx * sinA + self.cy * cosA
+                    Graphics.drawBox{
+                        texture = self.texture,
+                        x = rx, y = ry,
+                        width = self.width, height = self.height,
+                        rotation = self.rotation or 0,
+                        centered = true,
+                        sceneCoords = sc,
+                        priority = dargs.priority or -25,
+                        color = dargs.color or self.color
+                    }
+                end
+            }
+            obj.Draw = obj.draw
+            return obj
+        end
+    },
     ["blocks/blockutils"] = {
         visible = function(cam, x, y, w, h)
             if not cam then return true end
