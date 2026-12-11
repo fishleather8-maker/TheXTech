@@ -108,6 +108,7 @@ struct NpcCallbacks
     double speed = 1.0;
     bool dontMove = false;
     bool isWalker = false;
+    bool luaHandlesSpeed = false;
     bool powerup = false;
     bool isInteractable = false;
     bool hasHarmTypes = false;
@@ -1565,6 +1566,14 @@ static int l_npc_index(lua_State* L)
             lua_pushnumber(L, 0); lua_setfield(L, -2, "ledgeSeekRange");
             lua_pushnumber(L, 0.5); lua_setfield(L, -2, "ledgeJumpChance");
             lua_pushboolean(L, 0); lua_setfield(L, -2, "regularJumpNoBlockCollision");
+            if((int)n.Type == 929)
+            {
+                lua_pushboolean(L, 0); lua_setfield(L, -2, "fireBallDirectionWhetherCounterClockwise");
+                lua_pushinteger(L, 4); lua_setfield(L, -2, "fireBallNumber");
+                lua_pushnumber(L, 2.0); lua_setfield(L, -2, "fireBallSpeed");
+                lua_pushnumber(L, 48.0); lua_setfield(L, -2, "fireBallRadius");
+                lua_pushboolean(L, 0); lua_setfield(L, -2, "ifGoombaChasePlayer");
+            }
             lua_setfield(L, -2, "_settings");
             lua_pushvalue(L, -1);
             s_npcDataRef[rIdx] = refMake(L);
@@ -1589,6 +1598,14 @@ static int l_npc_index(lua_State* L)
                 lua_pushnumber(L, 0); lua_setfield(L, -2, "ledgeSeekRange");
                 lua_pushnumber(L, 0.5); lua_setfield(L, -2, "ledgeJumpChance");
                 lua_pushboolean(L, 0); lua_setfield(L, -2, "regularJumpNoBlockCollision");
+                if((int)n.Type == 929)
+                {
+                    lua_pushboolean(L, 0); lua_setfield(L, -2, "fireBallDirectionWhetherCounterClockwise");
+                    lua_pushinteger(L, 4); lua_setfield(L, -2, "fireBallNumber");
+                    lua_pushnumber(L, 2.0); lua_setfield(L, -2, "fireBallSpeed");
+                    lua_pushnumber(L, 48.0); lua_setfield(L, -2, "fireBallRadius");
+                    lua_pushboolean(L, 0); lua_setfield(L, -2, "ifGoombaChasePlayer");
+                }
                 lua_setfield(L, -2, "_settings");
             }
             else
@@ -2233,10 +2250,11 @@ static int l_NPC_config(lua_State* L)
     getInt("framestyle", t.FrameStyle);
     getInt("score", t.Score);
 
-    bool luaHandlesSpd = false;
+    bool luaHandlesSpd = cb.luaHandlesSpeed;
     lua_getfield(L, 2, "luahandlesspeed");
     if(!lua_isnil(L, -1)) luaHandlesSpd = lua_isnumber(L, -1) ? (lua_tonumber(L, -1) != 0.0) : (lua_toboolean(L, -1) != 0);
     lua_pop(L, 1);
+    cb.luaHandlesSpeed = luaHandlesSpd;
 
     lua_getfield(L, 2, "speed");
     if(lua_isnumber(L, -1))
@@ -2577,16 +2595,19 @@ static int l_Graphics_drawBox(lua_State* L)
         lua_getfield(L, 1, "color");
         if(lua_istable(L, -1))
         {
-            auto gC = [&](const char* k, double d) {
+            auto gC = [&](const char* k, int idx, double d) {
                 lua_getfield(L, -1, k);
+                if(lua_isnumber(L, -1)) { double res = lua_tonumber(L, -1); lua_pop(L, 1); return res; }
+                lua_pop(L, 1);
+                lua_rawgeti(L, -1, idx);
                 double res = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : d;
                 lua_pop(L, 1);
                 return res;
             };
-            col = XTColor((uint8_t)std::max(0.0, std::min(255.0, gC("r", 1.0) * 255.0)),
-                          (uint8_t)std::max(0.0, std::min(255.0, gC("g", 1.0) * 255.0)),
-                          (uint8_t)std::max(0.0, std::min(255.0, gC("b", 1.0) * 255.0)),
-                          (uint8_t)std::max(0.0, std::min(255.0, gC("a", 1.0) * 255.0)));
+            col = XTColor((uint8_t)std::max(0.0, std::min(255.0, gC("r", 1, 1.0) * 255.0)),
+                          (uint8_t)std::max(0.0, std::min(255.0, gC("g", 2, 1.0) * 255.0)),
+                          (uint8_t)std::max(0.0, std::min(255.0, gC("b", 3, 1.0) * 255.0)),
+                          (uint8_t)std::max(0.0, std::min(255.0, gC("a", 4, 1.0) * 255.0)));
         }
         else if(lua_isnumber(L, -1))
             col = parseColor(L, -1);
@@ -4715,6 +4736,14 @@ function _XTechTickCustomEffects()
                     elseif e.age < e.lifetime - 5 then e.frame = 4 else e.frame = 5 end
                 elseif e.frames > 1 and e.age % 4 == 0 then e.frame = (e.frame + 1) % e.frames end
                 if e.age >= e.lifetime then table.remove(_XTechCustomEffects, i) end
+            elseif e.arcAI and e.frames > 1 then
+                e.age = (e.age or 0) + 1
+                e.timer = e.timer + 1
+                if e.timer >= e.framespeed then
+                    e.timer = 0; e.frame = (e.frame + 1) % e.frames
+                end
+                local lt = (e.lifetime and e.lifetime > 0) and e.lifetime or 65
+                if e.age >= lt then table.remove(_XTechCustomEffects, i) end
             else
                 e.timer = e.timer + 1
                 if e.timer >= e.framespeed then
@@ -6136,7 +6165,7 @@ void onTickNPC(int npcIdx)
 
 
 
-    if(cb.isWalker && !cb.dontMove && (cb.powerup || (cb.onTick == XTECH_NOREF && cb.onTickEnd == XTECH_NOREF)) && n.HoldingPlayer == 0 && n.Effect == NPCEFF_NORMAL && n.Killed == 0)
+    if(cb.isWalker && !cb.dontMove && (cb.powerup || !cb.luaHandlesSpeed || (cb.onTick == XTECH_NOREF && cb.onTickEnd == XTECH_NOREF)) && n.HoldingPlayer == 0 && n.Effect == NPCEFF_NORMAL && n.Killed == 0)
     {
         if(n.TurnAround) { n.Direction = -n.Direction; n.TurnAround = false; }
         if(n.Direction == 0) n.Direction = 1;
