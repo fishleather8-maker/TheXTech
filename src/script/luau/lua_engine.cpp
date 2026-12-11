@@ -247,7 +247,7 @@ static void ensureGlobalDirsCached()
     s_cachedAppPath = AppPath;
     s_globalDirs.clear();
     s_subDirCache.clear();
-    static const char* folders[] = {"", "scripts/", "LuaScriptsLib/", "powerups/", "graphics/npc/", "npc/", "sound/", "sounds/"};
+    static const char* folders[] = {"", "scripts/", "scripts/npcs/", "LuaScriptsLib/", "powerups/", "graphics/npc/", "npc/", "sound/", "sounds/"};
     for(const char* fld : folders)
     {
         auto d = std::make_unique<DirListCI>();
@@ -1667,7 +1667,7 @@ static int l_npc_newindex(lua_State* L)
     else if(strcmp(k, "active") == 0) n.Active = lua_toboolean(L, 3) != 0;
     else if(strcmp(k, "hidden") == 0 || strcmp(k, "isHidden") == 0) n.Hidden = lua_toboolean(L, 3) != 0;
     else if(strcmp(k, "friendly") == 0 || strcmp(k, "inert") == 0) n.Inert = lua_toboolean(L, 3) != 0;
-    else if(strcmp(k, "isFriendly") == 0) n.Inert = lua_toboolean(L, 3) != 0;
+    else if(strcmp(k, "isFriendly") == 0 || strcmp(k, "friendly") == 0 || strcmp(k, "inert") == 0) n.Inert = lua_toboolean(L, 3) != 0;
     else if(strcmp(k, "heldIndex") == 0) n.HoldingPlayer = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "despawnTimer") == 0) n.TimeLeft = (vbint_t)lua_tointeger(L, 3);
     else if(strcmp(k, "projectile") == 0 || strcmp(k, "isProjectile") == 0) n.Projectile = lua_toboolean(L, 3) != 0;
@@ -3604,6 +3604,7 @@ static void registerAPI(lua_State* L)
     // SFX, Effect, Misc, Camera, lunatime
     lua_newtable(L); regFn(L, "play", l_SFX_play); regFn(L, "open", l_SFX_open); regFn(L, "create", l_SFX_play); lua_setglobal(L, "SFX");
     lua_newtable(L); regFn(L, "spawn", l_Effect_spawn); regFn(L, "count", l_Effect_count); regFn(L, "getIntersecting", l_Effect_getIntersecting); regFn(L, "_getConfig", l_Effect_getConfig); lua_setglobal(L, "Effect");
+    lua_getglobal(L, "Effect"); lua_setglobal(L, "Animation");
     lua_pushcfunction(L, l_global_mem, "mem"); lua_setglobal(L, "mem");
     lua_pushcfunction(L, l_Audio_getSfxMuted, "_XTechGetSfxMuted"); lua_setglobal(L, "_XTechGetSfxMuted");
     lua_pushcfunction(L, l_Audio_setSfxMuted, "_XTechSetSfxMuted"); lua_setglobal(L, "_XTechSetSfxMuted");
@@ -4136,7 +4137,7 @@ local function _newNpcCfg(id)
     local defHlth = isChuckNpc and 3 or 1
     local defHurtEff = isChuckNpc and 252 or 0
     local defDeathEff = isChuckNpc and 171 or 0
-    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,framestyle=0,holdframes=30,speed=defSpd,health=defHlth,hurteffect=defHurtEff,deatheffect=defDeathEff,npconhit=id,iscoin=_vanillaCoins[id] or false}, {
+    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,framestyle=0,holdframes=30,speed=defSpd,health=defHlth,hurteffect=defHurtEff,deatheffect=defDeathEff,noiceball=isChuckNpc,npconhit=id,iscoin=_vanillaCoins[id] or false}, {
         __index = function(t, k)
             if type(k) == "string" then
                 local v = rawget(t, string.lower(k))
@@ -5410,7 +5411,9 @@ registerEvent({ fn = function(v, r)
         local eid = (type(entry) == "table") and entry.id or entry
         if eid and eid > 0 then
             local e = Effect.spawn(eid, v.x + v.width * 0.5, v.y + v.height * 0.5, true)
+            if not e and eid == 172 then e = Effect.spawn(171, v.x + v.width * 0.5, v.y + v.height * 0.5, true) end
             if e then
+                if e.arcAI and e.speedX == 0 then e.speedX = -(v.direction or 1) * 1.5 end
                 if v.direction then e.direction = v.direction end
                 if type(entry) == "table" then
                     if entry.speedX ~= nil then e.speedX = entry.speedX end
@@ -6189,6 +6192,7 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
         s_npcChuckInit[npcIdx] = true;
         if(NPC[npcIdx].Special <= 0) { NPC[npcIdx].Special = 3; s_npcFloatAi1[npcIdx] = 3.0; }
     }
+    if(isChuckEnemyId(chuckId) && reason == 7) { PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location); return true; }
     int passReason = (isChuckEnemyId(chuckId) && reason == 7) ? 1 : reason;
     int passCulprit = (isChuckEnemyId(chuckId) && reason == 7 && (culprit < 1 || culprit > numPlayers)) ? 1 : culprit;
 
