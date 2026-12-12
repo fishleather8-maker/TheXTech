@@ -27,11 +27,12 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install Switch dependencies
+      - name: Check build tools
         run: |
-          dkp-pacman --noconfirm -Syu
-          dkp-pacman --noconfirm -Sy --needed switch-dev switch-sdl2 switch-libpng switch-libjpeg-turbo switch-zlib switch-tools switch-cmake switch-mesa switch-libdrm_nouveau switch-glm switch-glad
-          apt-get update -qq && apt-get install -y -qq ninja-build
+          if ! command -v ninja >/dev/null 2>&1 || ! command -v cmake >/dev/null 2>&1; then
+            apt-get update -qq && apt-get install -y -qq ninja-build cmake
+          fi
+          cmake --version
 
       - name: Configure
         run: |
