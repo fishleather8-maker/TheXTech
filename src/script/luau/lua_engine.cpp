@@ -4249,7 +4249,7 @@ Block.config = setmetatable({}, {
     __index = function(_, id)
         if not _blkCfgStore[id] then
             local smash = (id == 4 or id == 60 or id == 90 or id == 186 or id == 188 or id == 226 or id == 293 or id == 457 or id == 526 or id == 668 or id == 669 or id == 721) and 3 or 0
-            local bump = (id == 5 or id == 8 or id == 88 or id == 193)
+            local bump = (smash > 0 or id == 5 or id == 8 or id == 88 or id == 193 or id == 22 or id == 169 or id == 170 or id == 192)
             local fslope = (_XTechFloorSlope and _XTechFloorSlope[id]) or 0
             local cslope = (_XTechCeilSlope and _XTechCeilSlope[id]) or 0
             _blkCfgStore[id] = { bumpable = bump, smashable = smash, floorslope = fslope, ceilingslope = cslope, playerfilter = 0, npcfilter = 0, passthrough = false }
@@ -4271,7 +4271,12 @@ local _npcCfgStore = {}
 local _npcBoolKeys = {
     iscoin=true, isbonus=true, powerup=true, nofireball=true, noiceball=true,
     jumphurt=true, nohurt=true, wonthurt=true, friendly=true, isinteractable=true,
-    dontmove=true, nogravity=true, noblockcollision=true, luahandlesspeed=true
+    dontmove=true, nogravity=true, noblockcollision=true, luahandlesspeed=true,
+    isshell=true, staticdirection=true, cliffturn=true, nowaterphysics=true,
+    noyoshi=true, notcointransformable=true, spinjumpsafe=true, harmlessgrab=true,
+    harmlessthrown=true, nowalldeath=true, grabside=true, grabtop=true,
+    npcblock=true, npcblocktop=true, playerblock=true, playerblocktop=true,
+    ignorethrownnpcs=true, linkshieldable=true, noshieldfireeffect=true, foreground=true
 }
 local _vanillaCoins = {[10]=true,[33]=true,[88]=true,[103]=true,[138]=true,[152]=true,[251]=true,[252]=true,[253]=true,[258]=true,[274]=true}
 local _vanillaPowerups = {[9]=true,[14]=true,[34]=true,[169]=true,[170]=true,[182]=true,[183]=true,[184]=true,[185]=true,[249]=true,[250]=true,[264]=true,[273]=true,[277]=true}
@@ -4281,14 +4286,14 @@ local function _newNpcCfg(id)
     local defHlth = isChuckNpc and 3 or 1
     local defHurtEff = isChuckNpc and 252 or 0
     local defDeathEff = isChuckNpc and 171 or 0
-    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,frames=1,framespeed=8,framestyle=0,holdframes=30,speed=defSpd,health=defHlth,hurteffect=defHurtEff,deatheffect=defDeathEff,noiceball=isChuckNpc,npconhit=id,iscoin=_vanillaCoins[id] or false}, {
+    return setmetatable({width=32,height=32,gfxwidth=32,gfxheight=32,gfxoffsetx=0,gfxoffsety=0,frames=1,framespeed=8,framestyle=0,holdframes=30,score=2,weight=2,terminalvelocity=8,speed=defSpd,health=defHlth,hurteffect=defHurtEff,deatheffect=defDeathEff,noiceball=isChuckNpc,npconhit=id,iscoin=_vanillaCoins[id] or false}, {
         __index = function(t, k)
             if type(k) == "string" then
                 local v = rawget(t, string.lower(k))
                 if v ~= nil then return v end
                 if _npcBoolKeys[string.lower(k)] then return false end
             end
-            return 0
+            return nil
         end
     })
 end
