@@ -1000,6 +1000,12 @@ static int l_plr_index(lua_State* L)
     PlrHandle* u = (PlrHandle*)luaL_checkudata(L, 1, "XTechPlayer");
     const char* k = luaL_checkstring(L, 2);
     if(strcmp(k, "__type") == 0) { lua_pushstring(L, "Player"); return 1; }
+    if(strcmp(k, "isInvincible") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
+        PlrHandle* u = (PlrHandle*)luaL_checkudata(LL, 1, "XTechPlayer");
+        bool inv = (u->idx >= 1 && u->idx <= numPlayers && (Player[u->idx].Immune > 0 || Player[u->idx].Immune2 || Player[u->idx].InvincibilityTime > 0));
+        lua_pushboolean(LL, inv ? 1 : 0);
+        return 1;
+    }, "isInvincible"); return 1; }
     if(strcmp(k, "harm") == 0) { lua_pushcfunction(L, l_plr_harm, "harm"); return 1; }
     if(strcmp(k, "kill") == 0) { lua_pushcfunction(L, l_plr_kill, "kill"); return 1; }
     if(strcmp(k, "getFrame") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
