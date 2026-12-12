@@ -828,6 +828,7 @@ static int l_plr_mem(lua_State* L)
     case 0x48: if(isSet) p.Slope = (vbint_t)inVal; return retVal(p.Slope);
     case 0x4A: if(isSet) p.Stoned = (inVal != 0); return retVal(p.Stoned ? 1 : 0);
     case 0x50: if(isSet) p.SpinJump = (inVal != 0); return retVal(p.SpinJump ? 1 : 0);
+    case 0xBC: if(isSet) p.Dismount = (vbint_t)inVal; return retVal(p.Dismount);
     case 0x108: if(isSet) p.Mount = (vbint_t)inVal; return retVal(p.Mount);
     case 0x10A: if(isSet) p.MountType = (vbint_t)inVal; return retVal(p.MountType);
     case 0x112: if(isSet) { p.State = (vbint_t)inVal; SizeCheck(p); } return retVal(p.State);
@@ -1458,7 +1459,10 @@ static int l_npc_mem(lua_State* L)
     case 0x120: if(isSet) n.TurnAround = (inVal != 0); return retVal(n.TurnAround ? 1 : 0);
     case 0x124: if(isSet) n.Active = (inVal != 0); return retVal(n.Active ? 1 : 0);
     case 0x26: if(isSet) n.TailCD = (uint8_t)inVal; return retVal(n.TailCD);
-    case 0x122: if(isSet) n.Killed = (vbint_t)inVal; return retVal(n.Killed);
+    case 0x18: if(isSet) n.Location.SpeedX = dToNum(inVal); return retVal(numToD(n.Location.SpeedX));
+    case 0x1C: if(isSet) n.Wet = (vbint_t)inVal; return retVal(n.Wet);
+    case 0x22: if(isSet) n.Slope = (vbint_t)inVal; return retVal(n.Slope);
+    case 0x122: if(isSet) { n.Killed = (vbint_t)inVal; if(n.Killed != 0) NPCQueues::Killed.push_back(rIdx); } return retVal(n.Killed);
     case 0x156: if(isSet) n.Immune = (vbint_t)inVal; return retVal(n.Immune);
     case 0xA8: if(isSet) n.DefaultLocationX = dToNum(inVal); return retVal(numToD(n.DefaultLocationX));
     case 0xB0: if(isSet) n.DefaultLocationY = dToNum(inVal); return retVal(numToD(n.DefaultLocationY));
@@ -1470,6 +1474,7 @@ static int l_npc_mem(lua_State* L)
     case 0x12C: if(isSet) n.HoldingPlayer = (vbint_t)inVal; return retVal(n.HoldingPlayer);
     case 0x12E: if(isSet) n.CantHurt = (vbint_t)inVal; return retVal(n.CantHurt);
     case 0x130: if(isSet) n.CantHurtPlayer = (vbint_t)inVal; return retVal(n.CantHurtPlayer);
+    case 0x132: if(isSet) { n.BattleOwner = (vbint_t)(inVal != 0 ? 1 : 0); if(inVal != 0 && n.Location.SpeedX != 0) n.Projectile = true; } return retVal(n.BattleOwner != 0 ? 1 : 0);
     case 0x136: if(isSet) n.Projectile = (inVal != 0); return retVal(n.Projectile ? 1 : 0);
     case 0x138: if(isSet) n.Effect = static_cast<decltype(n.Effect)>((int)inVal); return retVal((int)n.Effect);
     case 0x13C: if(isSet) n.CantHurt = (vbint_t)inVal; return retVal(n.CantHurt);
@@ -1557,7 +1562,25 @@ static int l_npc_index(lua_State* L)
     else if(strcmp(k, "spawnX") == 0) lua_pushnumber(L, numToD(n.DefaultLocationX));
     else if(strcmp(k, "spawnY") == 0) lua_pushnumber(L, numToD(n.DefaultLocationY));
     else if(strcmp(k, "spawnId") == 0) lua_pushinteger(L, (int)n.DefaultType);
-    else if(strcmp(k, "dontMove") == 0) lua_pushboolean(L, s_npcCallbacks[(int)n.Type].dontMove);
+    else if(strcmp(k, "dontMove") == 0 || strcmp(k, "dontmove") == 0)
+    {
+        bool dm = s_npcCallbacks[(int)n.Type].dontMove;
+        if(u->uid != 0)
+        {
+            lua_getfield(L, LUA_REGISTRYINDEX, "_XTechNpcUidProps");
+            if(lua_istable(L, -1)) {
+                lua_pushnumber(L, (double)u->uid); lua_gettable(L, -2);
+                if(lua_istable(L, -1)) {
+                    lua_getfield(L, -1, "dontMove");
+                    if(lua_isboolean(L, -1)) dm = (lua_toboolean(L, -1) != 0);
+                    lua_pop(L, 1);
+                }
+                lua_pop(L, 1);
+            }
+            lua_pop(L, 1);
+        }
+        lua_pushboolean(L, dm ? 1 : 0);
+    }
     else if(strcmp(k, "noblockcollision") == 0) lua_pushboolean(L, NPCTraits[(int)n.Type].NoClipping);
     else if(strcmp(k, "forcedState") == 0) lua_pushinteger(L, (int)n.Effect);
     else if(strcmp(k, "forcedCounter1") == 0) lua_pushinteger(L, (int)n.Effect2);
@@ -1707,6 +1730,17 @@ static int l_npc_newindex(lua_State* L)
     else if(strcmp(k, "noblockcollision") == 0) NPCTraits[(int)n.Type].NoClipping = (lua_toboolean(L, 3) != 0);
     else if(strcmp(k, "forcedState") == 0) n.Effect = static_cast<decltype(n.Effect)>((int)lua_tointeger(L, 3));
     else if(strcmp(k, "forcedCounter1") == 0) n.Effect2 = (vbint_t)lua_tointeger(L, 3);
+    else if(strcmp(k, "dontMove") == 0 || strcmp(k, "dontmove") == 0)
+    {
+        if(u->uid == 0) { if(s_npcUid[rIdx] == 0) { s_npcUid[rIdx] = ++s_nextNpcUid; s_uidToIdx[s_npcUid[rIdx]] = rIdx; } u->uid = s_npcUid[rIdx]; }
+        lua_getfield(L, LUA_REGISTRYINDEX, "_XTechNpcUidProps");
+        if(lua_isnil(L, -1)) { lua_pop(L, 1); lua_newtable(L); lua_pushvalue(L, -1); lua_setfield(L, LUA_REGISTRYINDEX, "_XTechNpcUidProps"); }
+        lua_pushnumber(L, (double)u->uid); lua_gettable(L, -2);
+        if(!lua_istable(L, -1)) { lua_pop(L, 1); lua_newtable(L); lua_pushnumber(L, (double)u->uid); lua_pushvalue(L, -2); lua_settable(L, -4); }
+        lua_pushboolean(L, lua_toboolean(L, 3) != 0);
+        lua_setfield(L, -2, "dontMove");
+        lua_pop(L, 2);
+    }
     else
     {
         if(u->uid == 0)
@@ -3258,6 +3292,9 @@ static int l_global_mem(lua_State* L)
     double inVal = isSet ? (lua_isboolean(L, 3) ? (lua_toboolean(L, 3) ? 1.0 : 0.0) : lua_tonumber(L, 3)) : 0.0;
     if(addr == 0x00B2C5A8UL) { if(isSet) Coins = (int)inVal; lua_pushnumber(L, (double)Coins); return 1; }
     if(addr == 0x00B2C5ACUL) { if(isSet) Lives = (int)inVal; lua_pushnumber(L, (double)Lives); return 1; }
+    if(addr == 0x00B2C85CUL) { if(isSet) s_globalMemExtra[addr] = inVal; double v = s_globalMemExtra.count(addr) ? s_globalMemExtra[addr] : 30.0; lua_pushnumber(L, v); return 1; }
+    if(addr == 0x00B2C860UL) { if(isSet) Physics.NPCShellSpeed = dToNum(inVal); lua_pushnumber(L, numToD(Physics.NPCShellSpeed)); return 1; }
+    if(addr == 0x00B2C864UL) { if(isSet) Physics.NPCShellSpeedY = dToNum(inVal); lua_pushnumber(L, numToD(Physics.NPCShellSpeedY)); return 1; }
     if(isSet) s_globalMemExtra[addr] = inVal;
     lua_pushnumber(L, s_globalMemExtra[addr]);
     return 1;
@@ -5094,6 +5131,15 @@ function colliders.collide(a, b)
     if not ax or not bx then return false end
     return ax < bx + bw and ax + aw > bx and ay < by + bh and ay + ah > by
 end
+function colliders.speedCollide(a, b)
+    if not a or not b then return false end
+    local ax, ay, aw, ah = _colBounds(a)
+    local bx, by, bw, bh = _colBounds(b)
+    if not ax or not bx then return false end
+    ax = ax + (a.speedX or 0); ay = ay + (a.speedY or 0)
+    bx = bx + (b.speedX or 0); by = by + (b.speedY or 0)
+    return ax < bx + bw and ax + aw > bx and ay < by + bh and ay + ah > by
+end
 function colliders.bounce(a, b)
     if not a or not b then return false, false end
     local ax, ay, aw, ah = _colBounds(a)
@@ -6427,6 +6473,58 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
             }
         }
     }
+    int id = (int)NPC[npcIdx].Type;
+    auto it = s_npcCallbacks.find(id);
+    bool isCustomEnemy = ((id >= firstCustomNPCType || it != s_npcCallbacks.end()) && !NPCTraits[id].IsABonus);
+    if(isCustomEnemy)
+    {
+        if(id == 322 || NPC[npcIdx].Killed != 0) return true;
+        if(reason == 9)
+        {
+            NPC[npcIdx].Killed = 9;
+            NPCQueues::Killed.push_back(npcIdx);
+            return true;
+        }
+        // Respect NoIceBall and let Iceball freeze pass through to NPCHit
+        if((reason == 3 || reason == 4 || reason == 5) && culprit >= 1 && culprit <= numNPCs && NPC[culprit].Type == NPCID_PLR_ICEBALL)
+        {
+            if(NPCTraits[id].NoIceBall || isChuckEnemyId(id)) { PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location); return true; }
+            return false;
+        }
+        bool isNpcBlock = (NPCTraits[id].IsABlock || NPCTraits[id].MovesPlayer || NPCTraits[id].CanWalkOn);
+        bool isUnhittable = (it != s_npcCallbacks.end() && it->second.unhittable);
+        bool hasExplicitHarm = (it != s_npcCallbacks.end() && it->second.hasHarmTypes);
+        if(isUnhittable || NPC[npcIdx].Inert || (!hasExplicitHarm && (isNpcBlock || NPCTraits[id].WontHurt || (it != s_npcCallbacks.end() && it->second.isInteractable))))
+            return true;
+
+        // Respect NoFireBall on Fireball hits before Lua onNPCHarm
+        if((reason == 3 || reason == 4 || reason == 5) && NPCTraits[id].NoFireBall)
+        {
+            int ct = (culprit >= 1 && culprit <= numNPCs) ? (int)NPC[culprit].Type : 0;
+            if(culprit <= 0 || ct == NPCID_PLR_FIREBALL || ct == NPCID_PET_FIRE || ct == 754 || ct == 755 || ct == 789 || ct == 889 || ct == 900)
+            {
+                PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location);
+                return true;
+            }
+        }
+
+        int checkReason = (reason == 1 && culprit >= 1 && culprit <= numPlayers && Player[culprit].SpinJump) ? 8 : reason;
+        if(hasExplicitHarm)
+        {
+            const auto& cb = it->second;
+            bool allow = true;
+            if(checkReason == 1) allow = cb.canJumpHarm;
+            else if(checkReason == 2) allow = cb.canBelowHarm;
+            else if(checkReason == 3) allow = cb.canProjHarm;
+            else if(checkReason == 4) allow = cb.canProjUsedHarm;
+            else if(checkReason == 5) allow = cb.canHeldHarm;
+            else if(checkReason == 8) allow = cb.canSpinHarm;
+            else if(checkReason == 7) allow = cb.canTailHarm;
+            else if(checkReason == 10 || checkReason == 11) allow = cb.canSwordHarm;
+            if(!allow) return true;
+        }
+    }
+
     int passReason = (isChuckEnemyId(chuckId) && reason == 7) ? 1 : reason;
     int passCulprit = (isChuckEnemyId(chuckId) && reason == 7 && (culprit < 1 || culprit > numPlayers)) ? 1 : culprit;
 
@@ -6476,8 +6574,6 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
         lua_pop(s_L, 1);
     }
     lua_pop(s_L, 1);
-    int id = (int)NPC[npcIdx].Type;
-    auto it = s_npcCallbacks.find(id);
     if(it != s_npcCallbacks.end() && it->second.onHarm != XTECH_NOREF)
     {
         refGet(s_L, it->second.onHarm);
@@ -6495,55 +6591,8 @@ bool onHarmNPC(int npcIdx, int reason, int culprit)
     }
 
     // Default kill handling for Custom Enemies (313..1000) so stomping / fireballs kill them cleanly
-    if((id >= firstCustomNPCType || s_npcCallbacks.find(id) != s_npcCallbacks.end()) && !NPCTraits[id].IsABonus)
+    if(isCustomEnemy)
     {
-        if(id == 322) return true;
-        if(NPC[npcIdx].Killed != 0) return true;
-        if(reason == 9)
-        {
-            NPC[npcIdx].Killed = 9;
-            NPCQueues::Killed.push_back(npcIdx);
-            return true;
-        }
-        // Respect NoIceBall and let Iceball freeze pass through to NPCHit
-        if((reason == 3 || reason == 4 || reason == 5) && culprit >= 1 && culprit <= numNPCs && NPC[culprit].Type == NPCID_PLR_ICEBALL)
-        {
-            if(NPCTraits[id].NoIceBall || isChuckEnemyId(id)) { PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location); return true; }
-            return false;
-        }
-        bool isNpcBlock = (NPCTraits[id].IsABlock || NPCTraits[id].MovesPlayer || NPCTraits[id].CanWalkOn);
-        bool isUnhittable = (it != s_npcCallbacks.end() && it->second.unhittable);
-        bool hasExplicitHarm = (it != s_npcCallbacks.end() && it->second.hasHarmTypes);
-        if(isUnhittable || NPC[npcIdx].Inert || (!hasExplicitHarm && (isNpcBlock || NPCTraits[id].WontHurt || (it != s_npcCallbacks.end() && it->second.isInteractable))))
-            return true;
-
-        // Respect NoFireBall on Fireball hits (vanilla + custom fireballs)
-        if((reason == 3 || reason == 4 || reason == 5) && NPCTraits[id].NoFireBall)
-        {
-            int ct = (culprit >= 1 && culprit <= numNPCs) ? (int)NPC[culprit].Type : 0;
-            if(culprit <= 0 || ct == NPCID_PLR_FIREBALL || ct == NPCID_PET_FIRE || ct == 754 || ct == 755 || ct == 789 || ct == 889 || ct == 900)
-            {
-                PlaySoundSpatial(SFX_ShellHit, NPC[npcIdx].Location);
-                return true;
-            }
-        }
-
-        int checkReason = (reason == 1 && culprit >= 1 && culprit <= numPlayers && Player[culprit].SpinJump) ? 8 : reason;
-        bool allow = true;
-        if(hasExplicitHarm)
-        {
-            const auto& cb = it->second;
-            if(checkReason == 1) allow = cb.canJumpHarm;
-            else if(checkReason == 2) allow = cb.canBelowHarm;
-            else if(checkReason == 3) allow = cb.canProjHarm;
-            else if(checkReason == 4) allow = cb.canProjUsedHarm;
-            else if(checkReason == 5) allow = cb.canHeldHarm;
-            else if(checkReason == 8) allow = cb.canSpinHarm;
-            else if(checkReason == 7) allow = cb.canTailHarm;
-            else if(checkReason == 10 || checkReason == 11) allow = cb.canSwordHarm;
-        }
-        if(!allow) return true;
-
         NPC[npcIdx].Killed = (vbint_t)reason;
         NPCQueues::Killed.push_back(npcIdx);
         if(reason == 1 || reason == 8)
