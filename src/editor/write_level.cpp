@@ -33,10 +33,25 @@
 #include <AppPath/app_path.h>
 #include "Logger/logger.h"
 #include <json/json.hpp>
+#include <Utils/files.h>
+#include <SDL2/SDL_rwops.h>
 #include <cstdio>
 
 void SaveLevel(const std::string& FilePath, int format, int version)   // saves the level
 {
+    auto endsWithCI = [](const std::string& str, const std::string& suf) -> bool {
+        if(str.size() < suf.size()) return false;
+        for(size_t k = 0; k < suf.size(); ++k)
+        {
+            char a = str[str.size() - suf.size() + k], b = suf[k];
+            if(a >= 'A' && a <= 'Z') a += ('a' - 'A');
+            if(b >= 'A' && b <= 'Z') b += ('a' - 'A');
+            if(a != b) return false;
+        }
+        return true;
+    };
+    if(endsWithCI(FilePath, ".lvlx") || endsWithCI(FilePath, ".lvlxtst"))
+        format = FileFormats::LVL_PGEX;
     LevelData out;
     LevelBlock block;
     LevelBGO bgo;
@@ -508,17 +523,22 @@ void SaveLevel(const std::string& FilePath, int format, int version)   // saves 
         return;
     }
 
-    if(FilePath.size() >= 4 && (FilePath.compare(FilePath.size() - 4, 4, ".lvl") == 0 || FilePath.compare(FilePath.size() - 4, 4, ".LVL") == 0))
+    if(format != FileFormats::LVL_PGEX)
     {
         std::string wp = FilePath + ".weather";
-        bool anyW = false;
-        for(int i = 0; i <= maxSections; ++i) if(SectionWeather[i] > 0) { anyW = true; break; }
-        if(anyW)
+        std::string wtxt;
+        for(int i = 0; i <= maxSections; ++i)
+            if(SectionWeather[i] > 0) wtxt += std::to_string(i) + "=" + std::to_string(SectionWeather[i]) + "\n";
+        if(!wtxt.empty())
         {
-            if(FILE* fp = std::fopen(wp.c_str(), "w"))
+            if(SDL_RWops* rw = Files::open_file(wp.c_str(), "wb"))
             {
-                for(int i = 0; i <= maxSections; ++i)
-                    if(SectionWeather[i] > 0) std::fprintf(fp, "%d=%d\n", i, SectionWeather[i]);
+                SDL_RWwrite(rw, wtxt.data(), 1, wtxt.size());
+                SDL_RWclose(rw);
+            }
+            else if(FILE* fp = std::fopen(wp.c_str(), "w"))
+            {
+                std::fwrite(wtxt.data(), 1, wtxt.size(), fp);
                 std::fclose(fp);
             }
         }

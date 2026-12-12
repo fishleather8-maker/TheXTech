@@ -4935,6 +4935,8 @@ void EditorScreen::FileBrowserSuccess()
     }
     else if(m_browser_callback == BROWSER_CALLBACK_SAVE_LEVEL)
     {
+        if(FullFileName.size() >= 5 && (FullFileName.compare(FullFileName.size() - 5, 5, ".lvlx") == 0 || FullFileName.compare(FullFileName.size() - 5, 5, ".LVLX") == 0))
+            FileFormat = FileFormats::LVL_PGEX;
         SaveLevel(FullFileName, FileFormat);
         // this will resync custom assets
         OpenLevel(FullFileName);
