@@ -35,6 +35,7 @@
 #include "../collision.h"
 #include "../editor.h"
 #include <cmath>
+#include "core/render.h"
 
 static void DrawSectionWeather(int Z, int S)
 {
@@ -52,8 +53,8 @@ static void DrawSectionWeather(int Z, int S)
     int zi = (Z >= 0 && Z < 4) ? Z : 0;
     WScreen& st = ws[zi];
 
-    double camX = -vScreen[Z].X;
-    double camY = -vScreen[Z].Y;
+    double camX = (double)(-vScreen[Z].X);
+    double camY = (double)(-vScreen[Z].Y);
     uint32_t seed = 0x13579BDFu ^ (uint32_t)(zi * 97 + wt * 313);
     auto rnd = [&]() -> float {
         seed = seed * 1664525u + 1013904223u;
