@@ -999,6 +999,7 @@ static int l_plr_index(lua_State* L)
 {
     PlrHandle* u = (PlrHandle*)luaL_checkudata(L, 1, "XTechPlayer");
     const char* k = luaL_checkstring(L, 2);
+    if(strcmp(k, "__type") == 0) { lua_pushstring(L, "Player"); return 1; }
     if(strcmp(k, "harm") == 0) { lua_pushcfunction(L, l_plr_harm, "harm"); return 1; }
     if(strcmp(k, "kill") == 0) { lua_pushcfunction(L, l_plr_kill, "kill"); return 1; }
     if(strcmp(k, "getFrame") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
@@ -1474,7 +1475,7 @@ static int l_npc_mem(lua_State* L)
     case 0x12C: if(isSet) n.HoldingPlayer = (vbint_t)inVal; return retVal(n.HoldingPlayer);
     case 0x12E: if(isSet) n.CantHurt = (vbint_t)inVal; return retVal(n.CantHurt);
     case 0x130: if(isSet) n.CantHurtPlayer = (vbint_t)inVal; return retVal(n.CantHurtPlayer);
-    case 0x132: if(isSet) { n.BattleOwner = (vbint_t)(inVal != 0 ? 1 : 0); if(inVal != 0 && n.Location.SpeedX != 0) n.Projectile = true; } return retVal(n.BattleOwner != 0 ? 1 : 0);
+    case 0x132: if(isSet) { n.BattleOwner = (vbint_t)(inVal != 0 ? 1 : 0); if(inVal != 0) n.Projectile = true; } return retVal((n.BattleOwner != 0 || n.Projectile) ? 1 : 0);
     case 0x136: if(isSet) n.Projectile = (inVal != 0); return retVal(n.Projectile ? 1 : 0);
     case 0x138: if(isSet) n.Effect = static_cast<decltype(n.Effect)>((int)inVal); return retVal((int)n.Effect);
     case 0x13C: if(isSet) n.CantHurt = (vbint_t)inVal; return retVal(n.CantHurt);
@@ -1490,6 +1491,7 @@ static int l_npc_index(lua_State* L)
     NpcHandle* u = (NpcHandle*)luaL_checkudata(L, 1, "XTechNPC");
     int rIdx = resolveNpcIdx(u);
     const char* k = luaL_checkstring(L, 2);
+    if(strcmp(k, "__type") == 0) { lua_pushstring(L, "NPC"); return 1; }
     if(strcmp(k, "kill") == 0) { lua_pushcfunction(L, l_npc_kill, "kill"); return 1; }
     if(strcmp(k, "harm") == 0) { lua_pushcfunction(L, l_npc_harm, "harm"); return 1; }
     if(strcmp(k, "collidesWith") == 0) { lua_pushcfunction(L, l_npc_collidesWith, "collidesWith"); return 1; }
@@ -1919,6 +1921,7 @@ static int l_blk_index(lua_State* L)
 {
     BlkHandle* u = (BlkHandle*)luaL_checkudata(L, 1, "XTechBlock");
     const char* k = luaL_checkstring(L, 2);
+    if(strcmp(k, "__type") == 0) { lua_pushstring(L, "Block"); return 1; }
     if(strcmp(k, "hit") == 0) { lua_pushcfunction(L, l_blk_hit, "hit"); return 1; }
     if(strcmp(k, "remove") == 0) { lua_pushcfunction(L, l_blk_remove, "remove"); return 1; }
     if(strcmp(k, "delete") == 0) { lua_pushcfunction(L, l_blk_delete, "delete"); return 1; }
@@ -1927,10 +1930,12 @@ static int l_blk_index(lua_State* L)
     if(strcmp(k, "mem") == 0) { lua_pushcfunction(L, [](lua_State* LL) -> int {
         BlkHandle* bu = (BlkHandle*)luaL_checkudata(LL, 1, "XTechBlock");
         int off = (int)luaL_checkinteger(LL, 2);
-        if(bu->idx >= 1 && bu->idx <= numBlock && (off == 0x5A || off == 0x1C))
-            lua_pushboolean(LL, Block[bu->idx].Hidden ? 1 : 0);
-        else
-            lua_pushboolean(LL, 0);
+        int ftype = (lua_gettop(LL) >= 3 && lua_isnumber(LL, 3)) ? (int)lua_tointeger(LL, 3) : 2;
+        int val = 0;
+        if(bu->idx >= 1 && bu->idx <= numBlock && (off == 0x5A || off == 0x5C || off == 0x1C))
+            val = (Block[bu->idx].Hidden || Block[bu->idx].Invis) ? 1 : 0;
+        if(ftype == 6) lua_pushboolean(LL, val != 0);
+        else lua_pushinteger(LL, val);
         return 1;
     }, "mem"); return 1; }
     bool valid = (u->idx >= 1 && u->idx <= numBlock && !Block[u->idx].Hidden);
@@ -2333,6 +2338,7 @@ static int l_NPC_config(lua_State* L)
     getBool("noiceball", [&](bool v){ t.NoIceBall = v; });
     getBool("foreground", [&](bool v){ t.Foreground = v; });
     getBool("canwalkon", [&](bool v){ t.CanWalkOn = v; });
+    getBool("isshell", [&](bool v){ t.IsAShell = v; });
     getBool("playerblocktop", [&](bool v){ t.CanWalkOn = v; });
     getBool("movesplayer", [&](bool v){ t.MovesPlayer = v; });
     getBool("playerblock", [&](bool v){ t.MovesPlayer = v; });
