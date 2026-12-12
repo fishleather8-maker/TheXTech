@@ -14,38 +14,42 @@ jobs:
   build:
     name: Build Switch Lua NRO
     runs-on: ubuntu-latest
-    container: ghcr.io/thextech/wohlnet-ci-ubuntu2404-dkp-vita:latest
+    container: devkitpro/devkita64:latest
     env:
       DEVKITPRO: /opt/devkitpro
       DEVKITA64: /opt/devkitpro/devkitA64
 
     steps:
-      - uses: TheXTech/checkout@v0.1
-      - uses: TheXTech/branch-name@v0.1
+      - name: Fix git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Pull submodules
-        shell: bash
-        run: git submodule update --init --recursive
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Switch dependencies
+        run: |
+          dkp-pacman --noconfirm -Syu
+          dkp-pacman --noconfirm -Sy --needed switch-dev switch-sdl2 switch-libpng switch-libjpeg-turbo switch-zlib switch-tools switch-cmake switch-mesa switch-libdrm_nouveau switch-glm switch-glad
+          apt-get update -qq && apt-get install -y -qq ninja-build
 
       - name: Configure
-        shell: bash
         run: |
           cmake -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=MinSizeRel \
             -DTHEXTECH_EXECUTABLE_NAME=thextech \
             -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake \
+            -DCMAKE_PREFIX_PATH=$DEVKITPRO/portlibs/switch \
             -DCMAKE_INSTALL_PREFIX=$DEVKITPRO/portlibs/switch \
             -DTHEXTECH_ENABLE_LUAU=ON \
             -DLUAU_BUILD_CLI=OFF \
             -DLUAU_BUILD_TESTS=OFF .
 
       - name: Build
-        shell: bash
-        run: cmake --build build --target all -j4
+        run: cmake --build build --target all -j$(nproc)
 
       - name: Package NRO
         if: success()
-        shell: bash
         run: |
           mkdir -p build/package
           cp build/output/bin/thextech.nro build/package/thextech-switch-lua.nro
