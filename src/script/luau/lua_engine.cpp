@@ -3202,6 +3202,7 @@ static int l_Section_index(lua_State* L)
     const char* k = luaL_checkstring(L, 2);
     if(strcmp(k, "isUnderwater") == 0) lua_pushboolean(L, UnderWater[idx] ? 1 : 0);
     else if(strcmp(k, "noTurnBack") == 0) lua_pushboolean(L, NoTurnBack[idx] ? 1 : 0);
+    else if(strcmp(k, "weather") == 0) lua_pushinteger(L, SectionWeather[idx]);
     else if(strcmp(k, "boundary") == 0)
     {
         lua_newtable(L);
@@ -3223,6 +3224,7 @@ static int l_Section_newindex(lua_State* L)
     const char* k = luaL_checkstring(L, 2);
     if(strcmp(k, "isUnderwater") == 0) UnderWater[idx] = (lua_toboolean(L, 3) != 0);
     else if(strcmp(k, "noTurnBack") == 0) NoTurnBack[idx] = (lua_toboolean(L, 3) != 0);
+    else if(strcmp(k, "weather") == 0) { int w = (int)lua_tointeger(L, 3); SectionWeather[idx] = (w >= 0 && w <= 8) ? w : 0; }
     return 0;
 }
 
@@ -3871,6 +3873,15 @@ static void registerAPI(lua_State* L)
     // SMBX2 Constants + Global Event Bus + Built-in Modules (npcManager, npcutils, customPowerups, colliders, routine)
     runLuaSnippet(L, "smbx2_constants", R"LUA(
 CHARACTER_MARIO = 1
+WEATHER_NONE = 0
+WEATHER_RAIN = 1
+WEATHER_SNOW = 2
+WEATHER_FOG = 3
+WEATHER_SANDSTORM = 4
+WEATHER_CINDERS = 5
+WEATHER_WISPS = 6
+WEATHER_LEAVES = 7
+WEATHER_STARFALL = 8
 CHARACTER_LUIGI = 2
 CHARACTER_PEACH = 3
 CHARACTER_TOAD = 4

@@ -328,6 +328,7 @@ int curWorldMusic = 0;
 std::string curWorldMusicFile;
 RangeArrI<bool, 0, maxSections, false> NoTurnBack;
 RangeArrI<bool, 0, maxSections, false> UnderWater;
+RangeArrI<int, 0, maxSections, 0> SectionWeather;
 RangeArrI<stringindex_t, 0, maxSections, STRINGINDEX_NONE> SectionJSONInfo;
 std::string WldxCustomParams;
 std::vector<std::string> SubHubLevels;

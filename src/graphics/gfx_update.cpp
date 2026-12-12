@@ -27,12 +27,167 @@
 #include <sorting/pdqsort.h>
 #include <array>
 #include <bitset>
+#include <cmath>
 
 #include "../globals.h"
 #include "../frame_timer.h"
 #include "../graphics.h"
 #include "../collision.h"
 #include "../editor.h"
+#include <cmath>
+
+static void DrawSectionWeather(int Z, int S)
+{
+    if(S < 0 || S > maxSections) return;
+    int wt = SectionWeather[S];
+    if(wt <= 0 || wt > 8) return;
+
+    int scrW = vScreen[Z].Width;
+    int scrH = vScreen[Z].Height;
+    if(scrW <= 0 || scrH <= 0) return;
+
+    struct WPart { float x, y, vx, vy, sz, ph; uint8_t kind; };
+    struct WScreen { int lastType = 0; double prevCamX = 0, prevCamY = 0; uint32_t lastFrame = 0; float tick = 0; bool init = false; WPart p[96]; };
+    static WScreen ws[4];
+    int zi = (Z >= 0 && Z < 4) ? Z : 0;
+    WScreen& st = ws[zi];
+
+    double camX = -vScreen[Z].X;
+    double camY = -vScreen[Z].Y;
+    uint32_t seed = 0x13579BDFu ^ (uint32_t)(zi * 97 + wt * 313);
+    auto rnd = [&]() -> float {
+        seed = seed * 1664525u + 1013904223u;
+        return (float)((seed >> 8) & 0xFFFF) / 65535.0f;
+    };
+
+    if(!st.init || st.lastType != wt)
+    {
+        st.init = true;
+        st.lastType = wt;
+        st.prevCamX = camX;
+        st.prevCamY = camY;
+        st.lastFrame = (uint32_t)CommonFrame_NotFrozen;
+        for(int i = 0; i < 96; ++i)
+        {
+            WPart& pt = st.p[i];
+            pt.x = rnd() * scrW;
+            pt.y = rnd() * scrH;
+            pt.ph = rnd() * 6.283f;
+            pt.kind = (uint8_t)(i % 4);
+            if(wt == 1) { pt.vx = -4.5f - rnd() * 3.0f; pt.vy = 10.0f + rnd() * 6.0f; pt.sz = 10.0f + rnd() * 14.0f; }
+            else if(wt == 2) { pt.vx = -0.3f + rnd() * 0.6f; pt.vy = 0.9f + rnd() * 1.9f; pt.sz = (i % 5 == 0) ? 4.0f : ((i % 2 == 0) ? 3.0f : 2.0f); }
+            else if(wt == 3) { pt.vx = -0.4f - rnd() * 0.8f; pt.vy = 0.0f; pt.sz = 140.0f + rnd() * 180.0f; }
+            else if(wt == 4) { pt.vx = -10.5f - rnd() * 8.0f; pt.vy = 0.6f + rnd() * 2.0f; pt.sz = 4.0f + rnd() * 12.0f; }
+            else if(wt == 5) { pt.vx = -0.4f + rnd() * 0.8f; pt.vy = -1.1f - rnd() * 2.4f; pt.sz = (i % 4 == 0) ? 3.0f : 2.0f; }
+            else if(wt == 6) { pt.vx = -0.4f + rnd() * 0.8f; pt.vy = -0.5f + rnd() * 1.0f; pt.sz = 2.0f + (i % 3); }
+            else if(wt == 7) { pt.vx = -1.2f - rnd() * 1.5f; pt.vy = 1.1f + rnd() * 1.6f; pt.sz = 4.0f; }
+            else { pt.vx = -0.2f; pt.vy = (i < 12) ? (6.5f + rnd() * 5.0f) : 0.0f; pt.sz = (i < 12) ? (10.0f + rnd() * 12.0f) : 2.0f; if(i < 12) pt.vx = -5.5f - rnd() * 4.0f; }
+        }
+    }
+
+    uint32_t curF = (uint32_t)CommonFrame_NotFrozen;
+    bool advance = (curF != st.lastFrame);
+    st.lastFrame = curF;
+    double dCamX = camX - st.prevCamX;
+    double dCamY = camY - st.prevCamY;
+    st.prevCamX = camX;
+    st.prevCamY = camY;
+    if(advance) st.tick += 1.0f;
+
+    int count = (wt == 3) ? 20 : ((wt == 6) ? 44 : ((wt == 7) ? 48 : ((wt == 5) ? 68 : 92)));
+    if(wt == 1) XRender::renderRect(0, 0, scrW, scrH, XTColor(18, 42, 92, 22), true);
+    else if(wt == 3) XRender::renderRect(0, 0, scrW, scrH, XTColor(210, 222, 236, 38), true);
+    else if(wt == 4) XRender::renderRect(0, 0, scrW, scrH, XTColor(196, 138, 56, 38), true);
+    else if(wt == 5) XRender::renderRect(0, 0, scrW, scrH, XTColor(150, 40, 12, 18), true);
+
+    for(int i = 0; i < count; ++i)
+    {
+        WPart& pt = st.p[i];
+        float par = (wt == 3) ? (0.35f + 0.1f * pt.kind) : (0.75f + 0.12f * pt.kind);
+        pt.x -= (float)(dCamX * par);
+        pt.y -= (float)(dCamY * par);
+        if(advance)
+        {
+            float sway = std::sin(st.tick * 0.045f + pt.ph);
+            if(wt == 2 || wt == 5 || wt == 6) pt.x += pt.vx + sway * 0.7f;
+            else if(wt == 7) pt.x += pt.vx + sway * 1.4f;
+            else pt.x += pt.vx;
+            if(wt == 6) pt.y += pt.vy + std::cos(st.tick * 0.035f + pt.ph) * 0.45f;
+            else if(wt == 7) pt.y += pt.vy + std::abs(sway) * 0.4f;
+            else pt.y += pt.vy;
+        }
+        float pad = (wt == 3) ? pt.sz : 32.0f;
+        while(pt.x < -pad) pt.x += (scrW + pad * 2.0f);
+        while(pt.x > scrW + pad) pt.x -= (scrW + pad * 2.0f);
+        while(pt.y < -pad) pt.y += (scrH + pad * 2.0f);
+        while(pt.y > scrH + pad) pt.y -= (scrH + pad * 2.0f);
+
+        int ix = (int)pt.x, iy = (int)pt.y;
+        if(wt == 1)
+        {
+            uint8_t a = (uint8_t)(120 + pt.kind * 24);
+            int steps = (int)(pt.sz * 0.25f);
+            for(int s = 0; s < steps; ++s)
+                XRender::renderRect(ix - s * 2, iy + s * 4, 2, 4, XTColor(178, 218, 255, a), true);
+        }
+        else if(wt == 2)
+        {
+            int sz = (int)pt.sz;
+            uint8_t a = (uint8_t)(165 + pt.kind * 20);
+            XRender::renderRect(ix, iy, sz, sz, XTColor(245, 250, 255, a), true);
+            if(sz >= 4) XRender::renderRect(ix - 1, iy + 1, sz + 2, sz - 2, XTColor(225, 240, 255, 110), true);
+        }
+        else if(wt == 3)
+        {
+            int bh = 22 + pt.kind * 10;
+            uint8_t a = (uint8_t)(18 + pt.kind * 5);
+            XRender::renderRect(ix, iy, (int)pt.sz, bh, XTColor(225, 235, 245, a), true);
+        }
+        else if(wt == 4)
+        {
+            uint8_t a = (uint8_t)(115 + pt.kind * 24);
+            XRender::renderRect(ix, iy, (int)pt.sz, (pt.kind == 0) ? 3 : 2, XTColor(246, 206, 128, a), true);
+        }
+        else if(wt == 5)
+        {
+            float pulse = 0.65f + 0.35f * std::sin(st.tick * 0.12f + pt.ph);
+            uint8_t a = (uint8_t)(190 * pulse);
+            int sz = (int)pt.sz;
+            XRender::renderRect(ix - 1, iy - 1, sz + 2, sz + 2, XTColor(255, 95, 20, (uint8_t)(a / 2)), true);
+            XRender::renderRect(ix, iy, sz, sz, XTColor(255, (uint8_t)(145 + pt.kind * 22), 45, a), true);
+        }
+        else if(wt == 6)
+        {
+            float pulse = 0.5f + 0.5f * std::sin(st.tick * 0.08f + pt.ph);
+            uint8_t a = (uint8_t)(180 * pulse + 30);
+            uint8_t r = (pt.kind == 2) ? 245 : ((pt.kind == 1) ? 195 : 120);
+            uint8_t g = (pt.kind == 2) ? 220 : ((pt.kind == 1) ? 160 : 240);
+            uint8_t b = (pt.kind == 2) ? 130 : 255;
+            XRender::renderRect(ix - 2, iy - 2, 6, 6, XTColor(r, g, b, (uint8_t)(a / 3)), true);
+            XRender::renderRect(ix, iy, 2, 2, XTColor(255, 255, 255, a), true);
+        }
+        else if(wt == 7)
+        {
+            bool rot = std::sin(st.tick * 0.14f + pt.ph) > 0.0f;
+            XTColor col = (pt.kind == 0) ? XTColor(85, 195, 70, 220) : ((pt.kind == 1) ? XTColor(235, 165, 45, 220) : XTColor(215, 95, 45, 220));
+            XRender::renderRect(ix, iy, rot ? 5 : 3, rot ? 3 : 5, col, true);
+        }
+        else
+        {
+            if(i < 12)
+            {
+                int steps = (int)(pt.sz * 0.3f);
+                for(int s = 0; s < steps; ++s)
+                    XRender::renderRect(ix + s * 3, iy - s * 3, 3, 3, XTColor(255, 245, 185, (uint8_t)(210 - s * 30)), true);
+            }
+            else
+            {
+                float pulse = 0.45f + 0.55f * std::sin(st.tick * 0.09f + pt.ph);
+                XRender::renderRect(ix, iy, 2, 2, XTColor(255, 250, 210, (uint8_t)(220 * pulse)), true);
+            }
+        }
+    }
+}
 #include "../npc.h"
 #include "../player.h"
 #include "../gfx.h"
@@ -2999,6 +3154,7 @@ void UpdateGraphicsScreen(Screen_t& screen)
         }
 
         XRender::setDrawPlane(PLANE_LVL_SECTION_FG);
+        DrawSectionWeather(Z, S);
 
 #ifdef THEXTECH_BUILD_GL_MODERN
         if(SectionParticlesFG[S])

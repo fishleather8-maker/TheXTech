@@ -32,6 +32,8 @@
 #include <PGE_File_Formats/file_formats.h>
 #include <AppPath/app_path.h>
 #include "Logger/logger.h"
+#include <json/json.hpp>
+#include <cstdio>
 
 void SaveLevel(const std::string& FilePath, int format, int version)   // saves the level
 {
@@ -123,8 +125,26 @@ void SaveLevel(const std::string& FilePath, int format, int version)   // saves 
         section.underwater = UnderWater[i];
         section.music_file = CustomMusic[i];
 
-        if(SectionJSONInfo[i] != STRINGINDEX_NONE)
-            section.custom_params = GetS(SectionJSONInfo[i]);
+        if(SectionWeather[i] > 0 || SectionJSONInfo[i] != STRINGINDEX_NONE)
+        {
+            nlohmann::json sj = nlohmann::json::object();
+            if(SectionJSONInfo[i] != STRINGINDEX_NONE)
+            {
+                try { sj = nlohmann::json::parse(GetS(SectionJSONInfo[i])); }
+                catch(...) { sj = nlohmann::json::object(); }
+                if(!sj.is_object()) sj = nlohmann::json::object();
+            }
+            if(SectionWeather[i] > 0)
+            {
+                if(!sj.contains("effects") || !sj["effects"].is_object())
+                    sj["effects"] = nlohmann::json::object();
+                sj["effects"]["weather"] = SectionWeather[i];
+            }
+            else if(sj.contains("effects") && sj["effects"].is_object())
+                sj["effects"].erase("weather");
+            section.custom_params = sj.dump();
+            SetS(SectionJSONInfo[i], section.custom_params);
+        }
 
         // swapped order of operands because
         // previous code did not make sense
@@ -486,6 +506,24 @@ void SaveLevel(const std::string& FilePath, int format, int version)   // saves 
         pLogWarning("Error while saving the level file: %s", out.meta.ERROR_info.c_str());
         PlaySound(SFX_Smash);
         return;
+    }
+
+    if(FilePath.size() >= 4 && (FilePath.compare(FilePath.size() - 4, 4, ".lvl") == 0 || FilePath.compare(FilePath.size() - 4, 4, ".LVL") == 0))
+    {
+        std::string wp = FilePath + ".weather";
+        bool anyW = false;
+        for(int i = 0; i <= maxSections; ++i) if(SectionWeather[i] > 0) { anyW = true; break; }
+        if(anyW)
+        {
+            if(FILE* fp = std::fopen(wp.c_str(), "w"))
+            {
+                for(int i = 0; i <= maxSections; ++i)
+                    if(SectionWeather[i] > 0) std::fprintf(fp, "%d=%d\n", i, SectionWeather[i]);
+                std::fclose(fp);
+            }
+        }
+        else
+            std::remove(wp.c_str());
     }
 
     AppPathManager::syncFs();

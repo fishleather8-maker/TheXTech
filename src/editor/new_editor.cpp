@@ -2059,6 +2059,14 @@ void EditorScreen::UpdateSectionsScreen(CallMode mode)
     }
 
     // will put section special effects below music
+    if(UpdateButton(mode, 10 + 4, 280 + 4, GFX.EIcons, SectionWeather[curSection] != 0, 0, 32*Icon::pencil, 32, 32))
+        SectionWeather[curSection] = (SectionWeather[curSection] + 1) % 9;
+    {
+        static const char* s_weatherNames[] = {"None", "Rain", "Snow", "Fog", "Sand", "Cinder", "Wisp", "Leaf", "Stars"};
+        int w = SectionWeather[curSection];
+        if(w < 0 || w > 8) w = 0;
+        SuperPrintR(mode, std::string("Weather: ") + s_weatherNames[w], 3, 54, 286);
+    }
 
     // vwrap - LevelVWrap
     if(FileFormat == FileFormats::LVL_PGEX)

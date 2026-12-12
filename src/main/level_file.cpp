@@ -164,6 +164,31 @@ bool OpenLevel(std::string FilePath)
     if(!OpenLevelData(in, FilePath))
         return false;
 
+    {
+        std::string wp = FilePath + ".weather";
+        if(Files::fileExists(wp))
+        {
+            Files::Data wd = Files::load_file(wp);
+            if(!wd.empty())
+            {
+                std::string ws(wd.c_str(), wd.size());
+                size_t pos = 0;
+                while(pos < ws.size())
+                {
+                    size_t eol = ws.find('\n', pos);
+                    if(eol == std::string::npos) eol = ws.size();
+                    int sec = -1, wt = 0;
+                    if(std::sscanf(ws.substr(pos, eol - pos).c_str(), "%d=%d", &sec, &wt) == 2)
+                    {
+                        if(sec >= 0 && sec <= maxSections && wt >= 0 && wt <= 8)
+                            SectionWeather[sec] = wt;
+                    }
+                    pos = eol + 1;
+                }
+            }
+        }
+    }
+
     OpenLevelDataPost();
 
     return true;
@@ -425,6 +450,33 @@ bool OpenLevel_Section(void*, LevelSection& s)
         // NOTE: maybe this will get stored and used as a Lua table (instead of as a string) on platforms supporting Lua
         if(LevelEditor && !s.custom_params.empty())
             SetS(SectionJSONInfo[B], s.custom_params);
+
+        SectionWeather[B] = 0;
+        if(!s.custom_params.empty())
+        {
+            try
+            {
+                const nlohmann::json sec_j = nlohmann::json::parse(s.custom_params);
+                if(sec_j.contains("effects"))
+                {
+                    int widx = sec_j["effects"].value("weather", 0);
+                    if(widx <= 0)
+                    {
+                        std::string fg = sec_j["effects"].value("fgParticles", "");
+                        if(fg == "x2-rain" || fg == "rain") widx = 1;
+                        else if(fg == "x2-snow" || fg == "snow") widx = 2;
+                        else if(fg == "x2-fog" || fg == "fog") widx = 3;
+                        else if(fg == "x2-sandstorm" || fg == "sandstorm") widx = 4;
+                        else if(fg == "x2-cinders" || fg == "cinders") widx = 5;
+                        else if(fg == "x2-wisps" || fg == "wisps") widx = 6;
+                        else if(fg == "x2-leaves" || fg == "leaves" || fg == "leaf") widx = 7;
+                        else if(fg == "x2-starfall" || fg == "starfall") widx = 8;
+                    }
+                    if(widx >= 0 && widx <= 8) SectionWeather[B] = widx;
+                }
+            }
+            catch(...) {}
+        }
 
 #if defined(THEXTECH_BUILD_GL_MODERN)
         if(!s.custom_params.empty())
@@ -1674,6 +1726,7 @@ void ClearLevel()
 #endif
 
     SectionJSONInfo.fill(STRINGINDEX_NONE);
+    SectionWeather.fill(0);
 
 #ifdef THEXTECH_BUILD_GL_MODERN
     SectionEffect.fill(LoadedGLProgramRef_t());
@@ -1803,6 +1856,7 @@ void ClearLevel()
         // LevelChop[A] = 0; // unused since SMBX64, removed
         NoTurnBack[A] = false;
         UnderWater[A] = false;
+        SectionWeather[A] = 0;
         OffScreenExit[A] = false;
         CustomMusic[A] = "";
     }
