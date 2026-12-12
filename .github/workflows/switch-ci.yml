@@ -1,0 +1,58 @@
+name: Switch CI
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Switch Lua NRO
+    runs-on: ubuntu-latest
+    container: ghcr.io/thextech/wohlnet-ci-ubuntu2404-dkp-vita:latest
+    env:
+      DEVKITPRO: /opt/devkitpro
+      DEVKITA64: /opt/devkitpro/devkitA64
+
+    steps:
+      - uses: TheXTech/checkout@v0.1
+      - uses: TheXTech/branch-name@v0.1
+
+      - name: Pull submodules
+        shell: bash
+        run: git submodule update --init --recursive
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=MinSizeRel \
+            -DTHEXTECH_EXECUTABLE_NAME=thextech \
+            -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake \
+            -DCMAKE_INSTALL_PREFIX=$DEVKITPRO/portlibs/switch \
+            -DTHEXTECH_ENABLE_LUAU=ON \
+            -DLUAU_BUILD_CLI=OFF \
+            -DLUAU_BUILD_TESTS=OFF .
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --target all -j4
+
+      - name: Package NRO
+        if: success()
+        shell: bash
+        run: |
+          mkdir -p build/package
+          cp build/output/bin/thextech.nro build/package/thextech-switch-lua.nro
+
+      - name: Upload NRO
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: thextech-switch-lua-nro
+          path: build/package/thextech-switch-lua.nro
