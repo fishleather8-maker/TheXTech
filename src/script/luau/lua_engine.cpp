@@ -3039,6 +3039,14 @@ static int l_Effect_spawn(lua_State* L)
         if(lua_isnumber(L, -1)) y = lua_tonumber(L, -1);
         lua_pop(L, 1);
     }
+    auto ensureEffFields = [&]() {
+        lua_getfield(L, -1, "effects");
+        if(lua_isnil(L, -1)) { lua_pop(L, 1); lua_newtable(L); lua_setfield(L, -2, "effects"); }
+        else lua_pop(L, 1);
+        lua_getfield(L, -1, "realignChildren");
+        if(lua_isnil(L, -1)) { lua_pop(L, 1); lua_pushcfunction(L, [](lua_State*) -> int { return 0; }, "realignChildren"); lua_setfield(L, -2, "realignChildren"); }
+        else lua_pop(L, 1);
+    };
     bool centered = (lua_isnumber(L, 2) && lua_gettop(L) >= 4 && lua_isboolean(L, 4) && lua_toboolean(L, 4) != 0);
     int variant = (lua_isnumber(L, 2) && lua_gettop(L) >= 4 && lua_isnumber(L, 4)) ? (int)lua_tointeger(L, 4) : 1;
     if(id > 150)
@@ -3120,7 +3128,7 @@ static int l_Effect_spawn(lua_State* L)
                 lua_pushboolean(L, isDropAI ? 1 : 0);
                 lua_pushnumber(L, effGrav); lua_pushnumber(L, rotSpd); lua_pushboolean(L, hasSpdY ? 1 : 0); lua_pushnumber(L, initSpdY);
                 if(lua_pcall(L, 23, 1, 0) != 0) lua_pop(L, 1);
-                else if(lua_istable(L, -1)) return 1;
+                else if(lua_istable(L, -1)) { ensureEffFields(); return 1; }
                 else lua_pop(L, 1);
                 lua_newtable(L);
                 lua_pushnumber(L, x); lua_setfield(L, -2, "x");
@@ -3129,6 +3137,7 @@ static int l_Effect_spawn(lua_State* L)
                 lua_pushnumber(L, 16); lua_setfield(L, -2, "height");
                 lua_pushnumber(L, 0); lua_setfield(L, -2, "speedX");
                 lua_pushnumber(L, 0); lua_setfield(L, -2, "speedY");
+                ensureEffFields();
                 return 1;
             }
             lua_pop(L, 1);
@@ -3145,6 +3154,7 @@ static int l_Effect_spawn(lua_State* L)
     lua_pushnumber(L, 16); lua_setfield(L, -2, "height");
     lua_pushnumber(L, 0); lua_setfield(L, -2, "speedX");
     lua_pushnumber(L, 0); lua_setfield(L, -2, "speedY");
+    ensureEffFields();
     return 1;
 }
 
