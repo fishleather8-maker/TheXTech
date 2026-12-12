@@ -5813,17 +5813,40 @@ static void ensureGlobalNpcCache()
     }
 }
 
+static std::string s_localNpcScanKey;
+static std::unordered_map<int, std::string> s_localNpcIni;
+static std::unordered_map<int, std::string> s_localNpcScript;
+
+static void ensureLocalNpcCache()
+{
+    std::string key = g_dirCustom.getCurDir() + "|" + g_dirEpisode.getCurDir();
+    if(key == s_localNpcScanKey) return;
+    s_localNpcScanKey = key;
+    s_localNpcIni.clear();
+    s_localNpcScript.clear();
+    for(int id = std::min(firstCustomNPCType, 311); id <= maxNPCType; ++id)
+    {
+        if(id < firstCustomNPCType && id != 311 && id != 312) continue;
+        std::string iniP = resolveFileAny(fmt::sprintf_ne("npc-%d.ini", id), false);
+        if(!iniP.empty()) s_localNpcIni[id] = iniP;
+        std::string scP = resolveFileAny(fmt::sprintf_ne("npc-%d.luau", id), false);
+        if(scP.empty()) scP = resolveFileAny(fmt::sprintf_ne("npc-%d.lua", id), false);
+        if(!scP.empty()) s_localNpcScript[id] = scP;
+    }
+}
+
 static bool loadNpcScript(lua_State* L, int id)
 {
     ensureGlobalNpcCache();
-    std::string iniP = resolveFileAny(fmt::sprintf_ne("npc-%d.ini", id), false);
+    ensureLocalNpcCache();
+    std::string iniP;
+    { auto it = s_localNpcIni.find(id); if(it != s_localNpcIni.end()) iniP = it->second; }
     if(iniP.empty()) { auto it = s_globalNpcIni.find(id); if(it != s_globalNpcIni.end()) iniP = it->second; }
     if(!iniP.empty())
         parseNpcIniFile(id, iniP);
 
-    std::string p = resolveFileAny(fmt::sprintf_ne("npc-%d.luau", id), false);
-    if(p.empty())
-        p = resolveFileAny(fmt::sprintf_ne("npc-%d.lua", id), false);
+    std::string p;
+    { auto it = s_localNpcScript.find(id); if(it != s_localNpcScript.end()) p = it->second; }
     if(p.empty()) { auto it = s_globalNpcScript.find(id); if(it != s_globalNpcScript.end()) p = it->second; }
     if(p.empty())
         return false;
@@ -5990,13 +6013,17 @@ void unload()
     s_loaded = false;
     s_tickCount = 0;
     s_npcCallbacks.clear();
-    s_images.clear();
+    if(LevelEditor) s_localNpcScanKey.clear();
+    if(s_images.size() > 384)
+    {
+        s_images.clear();
+        s_imageCache.clear();
+    }
     std::memset(s_blockLogicalId, 0, sizeof(s_blockLogicalId));
     s_freeSpawnedBlocks.clear();
     s_weakLava = false;
     s_deferredDraws.clear();
     s_playerCalibs.clear();
-    s_imageCache.clear();
     s_uidToIdx.clear();
     for(int i = 0; i < MAX_PLR_SLOTS; ++i) { s_customPowerup[i].clear(); s_customPowerupTexId[i] = 0; s_customPowerupIniId[i] = 0; s_customPowerupItemId[i] = 0; s_hideSprite[i] = false; }
     for(int ch = 0; ch < MAX_SFX_CHANS; ++ch)
@@ -6007,10 +6034,13 @@ void unload()
             s_chanToken[ch] = 0;
         }
     }
-    for(auto& cs : s_customSfx)
-        if(cs.chunk) Mix_FreeChunk(cs.chunk);
-    s_customSfx.clear();
-    s_customSfxCache.clear();
+    if(s_customSfx.size() > 160)
+    {
+        for(auto& cs : s_customSfx)
+            if(cs.chunk) Mix_FreeChunk(cs.chunk);
+        s_customSfx.clear();
+        s_customSfxCache.clear();
+    }
     for(int i = 0; i < MAX_PLR_SLOTS; ++i)
     {
         s_plrDataRef[i] = XTECH_NOREF;
