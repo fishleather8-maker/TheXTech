@@ -158,6 +158,20 @@ std::string s_charCustomPowerup[6];
 int s_charCustomItemId[6] = {};
 int s_charState[6] = {};
 int s_charHeldBonus[6] = {};
+static std::vector<int> s_smb3Inventory;
+static bool s_worldInvOpen = false;
+static int s_worldInvCursor = 0;
+static int s_worldInvScroll = 0;
+static bool s_worldInvPrevDrop = false;
+static bool s_worldInvPrevAltRun = false;
+static bool s_worldInvPrevLeft = false;
+static bool s_worldInvPrevRight = false;
+static bool s_worldInvPrevJump = false;
+static bool s_worldInvPrevAltJump = false;
+static bool s_worldInvPrevStart = false;
+static bool s_pendingStarman = false;
+static std::unique_ptr<StdPicture> s_titleBoxPic;
+static bool s_titleBoxTried = false;
 int s_lastWatchState[MAX_PLR_SLOTS] = {};
 int s_lastWatchHeld[MAX_PLR_SLOTS] = {};
 std::string s_lastWatchCp[MAX_PLR_SLOTS];
@@ -3335,6 +3349,44 @@ static int l_Misc_resolveFile(lua_State* L)
 }
 static int l_Misc_inEditor(lua_State* L) { lua_pushboolean(L, 0); return 1; }
 static int l_Misc_warn(lua_State* L) { const char* m = lua_isstring(L, 1) ? lua_tostring(L, 1) : ""; pLogWarning("[Lua warn] %s", m); return 0; }
+static int l_Inventory_add(lua_State* L)
+{
+    int npcId = (int)luaL_checkinteger(L, 1);
+    if(npcId >= 1 && npcId <= maxNPCType)
+    {
+        if(s_smb3Inventory.size() < 48)
+            s_smb3Inventory.push_back(npcId);
+        saveCustomPowerupsToDisk();
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    lua_pushboolean(L, 0);
+    return 1;
+}
+static int l_Inventory_get(lua_State* L)
+{
+    lua_newtable(L);
+    for(size_t i = 0; i < s_smb3Inventory.size(); ++i)
+    {
+        lua_pushinteger(L, s_smb3Inventory[i]);
+        lua_rawseti(L, -2, (int)i + 1);
+    }
+    return 1;
+}
+static int l_Inventory_clear(lua_State* L)
+{
+    (void)L;
+    s_smb3Inventory.clear();
+    s_worldInvCursor = 0;
+    s_worldInvScroll = 0;
+    saveCustomPowerupsToDisk();
+    return 0;
+}
+static int l_Inventory_count(lua_State* L)
+{
+    lua_pushinteger(L, (int)s_smb3Inventory.size());
+    return 1;
+}
 static int l_Audio_getSfxMuted(lua_State* L) { lua_pushboolean(L, Sound_GetLuaMuted((int)lua_tointeger(L, 1)) ? 1 : 0); return 1; }
 static int l_Audio_setSfxMuted(lua_State* L) { Sound_SetLuaMuted((int)lua_tointeger(L, 1), lua_toboolean(L, 2) != 0); return 0; }
 static int l_Player_getIntersecting(lua_State* L)
@@ -3736,7 +3788,15 @@ static void registerAPI(lua_State* L)
     regFn(L, "inEditor", l_Misc_inEditor);
     regFn(L, "warn", l_Misc_warn);
     regFn(L, "givePoints", l_Misc_givePoints);
+    regFn(L, "addInventoryItem", l_Inventory_add);
     lua_setglobal(L, "Misc");
+
+    lua_newtable(L);
+    regFn(L, "add", l_Inventory_add);
+    regFn(L, "get", l_Inventory_get);
+    regFn(L, "clear", l_Inventory_clear);
+    regFn(L, "count", l_Inventory_count);
+    lua_setglobal(L, "Inventory");
 
     lua_newtable(L); regFn(L, "getIntersecting", l_Liquid_getIntersecting); lua_setglobal(L, "Liquid");
     if(luaL_newmetatable(L, "XTechSection"))
@@ -5964,6 +6024,16 @@ static void writeCpFile(const std::string& worldFilePath, int saveSlot)
              + std::to_string(s_charState[c]) + "\n"
              + std::to_string(s_charHeldBonus[c]) + "\n";
     }
+    if(!s_smb3Inventory.empty())
+    {
+        data += "INV:";
+        for(size_t k = 0; k < s_smb3Inventory.size(); ++k)
+        {
+            if(k > 0) data += ",";
+            data += std::to_string(s_smb3Inventory[k]);
+        }
+        data += "\n";
+    }
     FILE* fp = Files::utf8_fopen(path.c_str(), "wb");
     if(!fp) return;
     std::fwrite(data.data(), 1, data.size(), fp);
@@ -6108,6 +6178,16 @@ void unload()
 
 void onWorldLoad()
 {
+    s_titleBoxPic.reset();
+    s_titleBoxTried = false;
+    s_worldInvOpen = false;
+    s_worldInvPrevDrop = true;
+    s_worldInvPrevAltRun = true;
+    s_worldInvPrevLeft = true;
+    s_worldInvPrevRight = true;
+    s_worldInvPrevJump = true;
+    s_worldInvPrevAltJump = true;
+    s_worldInvPrevStart = true;
     unload();
     if(GameMenu || LevelEditor)
         return;
@@ -6256,7 +6336,12 @@ void onLevelLoad()
             else lua_pop(s_L, 1);
         }
     }
-    s_statusMsg = fmt::sprintf_ne("Lua ON | luna:%s | NPCs:%d | INI:%d", lunaLoaded ? "YES" : "NO", npcScriptsLoaded, (int)s_playerCalibs.size());
+    if(s_pendingStarman && numPlayers >= 1)
+    {
+        Player[1].InvincibilityTime = 600;
+        s_pendingStarman = false;
+    }
+        s_statusMsg = fmt::sprintf_ne("Lua ON | luna:%s | NPCs:%d | INI:%d", lunaLoaded ? "YES" : "NO", npcScriptsLoaded, (int)s_playerCalibs.size());
     s_statusTimer = 180;
     if(s_L)
     {
@@ -7184,6 +7269,7 @@ void onLoadGame(const std::string& worldFilePath, int saveSlot)
 {
     for(int c = 1; c <= 5; ++c) { s_charCustomPowerup[c].clear(); s_charCustomItemId[c] = 0; s_charState[c] = (int)SavedChar[c].State; s_charHeldBonus[c] = (int)SavedChar[c].HeldBonus; }
     for(int i = 0; i < MAX_PLR_SLOTS; ++i) { s_sessionPowerup[i].clear(); s_sessionItemId[i] = 0; }
+    s_smb3Inventory.clear(); s_worldInvOpen = false; s_worldInvCursor = 0; s_worldInvScroll = 0; s_pendingStarman = false;
 
     std::string path = getCpSavePathForWorld(worldFilePath, saveSlot);
     if(path.empty()) return;
@@ -7241,6 +7327,24 @@ void onLoadGame(const std::string& worldFilePath, int saveSlot)
             s_charHeldBonus[c] = (int)SavedChar[c].HeldBonus;
         }
     }
+    for(size_t li = 20; li < lines.size(); ++li)
+    {
+        if(lines[li].rfind("INV:", 0) == 0)
+        {
+            std::string rest = lines[li].substr(4);
+            size_t sp = 0;
+            while(sp < rest.size())
+            {
+                size_t cm = rest.find(',', sp);
+                std::string tok = (cm == std::string::npos) ? rest.substr(sp) : rest.substr(sp, cm - sp);
+                int nid = std::atoi(tok.c_str());
+                if(nid >= 1 && nid <= maxNPCType && s_smb3Inventory.size() < 48)
+                    s_smb3Inventory.push_back(nid);
+                if(cm == std::string::npos) break;
+                sp = cm + 1;
+            }
+        }
+    }
 
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
     {
@@ -7274,6 +7378,7 @@ void onLoadGame(const std::string& worldFilePath, int saveSlot)
 void onClearGame()
 {
     for(int c = 1; c <= 5; ++c) { s_charCustomPowerup[c].clear(); s_charCustomItemId[c] = 0; s_charState[c] = 1; s_charHeldBonus[c] = 0; }
+    s_smb3Inventory.clear(); s_worldInvOpen = false; s_worldInvCursor = 0; s_worldInvScroll = 0; s_pendingStarman = false;
     for(int i = 0; i < MAX_PLR_SLOTS; ++i)
     {
         s_sessionPowerup[i].clear();
@@ -7401,6 +7506,355 @@ void drawWorldCustomHud(int screenLeft, int screenTop, int screenW)
             if(w <= 0 || w > 38) w = std::min(32, icon->w);
             if(h <= 0 || h > 38) h = std::min(32, icon->h);
             XRender::renderTextureBasic(x + 22 - w / 2, y + 22 - h / 2, w, h, *icon, 0, 0);
+        }
+    }
+}
+
+static void playWorldInvSfx(const char* name, int fallbackSfx)
+{
+    int cid = loadCustomSfx(name);
+    if(cid >= 1 && cid <= (int)s_customSfx.size() && s_customSfx[cid - 1].chunk)
+    {
+        int ch = Mix_PlayChannel(-1, s_customSfx[cid - 1].chunk, 0);
+        if(ch >= 0) Mix_Volume(ch, 128);
+    }
+    else if(fallbackSfx > 0)
+    {
+        PlaySound(fallbackSfx);
+    }
+}
+
+static void equipSmb3InventoryItem(int idx)
+{
+    if(idx < 0 || idx >= (int)s_smb3Inventory.size() || numPlayers < 1) return;
+    int npcId = s_smb3Inventory[idx];
+    s_smb3Inventory.erase(s_smb3Inventory.begin() + idx);
+    if(s_worldInvCursor >= (int)s_smb3Inventory.size() && s_worldInvCursor > 0)
+        s_worldInvCursor--;
+    if(s_worldInvScroll > s_worldInvCursor)
+        s_worldInvScroll = s_worldInvCursor;
+
+    int ch = (Player[1].Character >= 1 && Player[1].Character <= 5) ? (int)Player[1].Character : 1;
+
+    int legacyState = 0;
+    if(npcId == 9 || npcId == 184 || npcId == 185 || npcId == 249 || npcId == 250) legacyState = 2;
+    else if(npcId == 14 || npcId == 182 || npcId == 183) legacyState = 3;
+    else if(npcId == 34) legacyState = 4;
+    else if(npcId == 169) legacyState = 5;
+    else if(npcId == 170) legacyState = 6;
+    else if(npcId == 264 || npcId == 277) legacyState = 7;
+
+    if(legacyState > 0)
+    {
+        if(s_L)
+        {
+            lua_getglobal(s_L, "_XTechBuiltinMods");
+            if(lua_istable(s_L, -1))
+            {
+                lua_getfield(s_L, -1, "customPowerups");
+                if(lua_istable(s_L, -1))
+                {
+                    lua_getfield(s_L, -1, "setPowerup");
+                    if(lua_isfunction(s_L, -1))
+                    {
+                        lua_pushstring(s_L, "");
+                        pushPlayer(s_L, 1);
+                        lua_pushboolean(s_L, 1);
+                        if(lua_pcall(s_L, 3, 0, 0) != 0) reportError(s_L, "invClearCP");
+                    }
+                    else lua_pop(s_L, 1);
+                }
+                lua_pop(s_L, 1);
+            }
+            lua_pop(s_L, 1);
+        }
+        _xtech_clear_custom(1);
+        Player[1].State = (uint8_t)legacyState;
+        SavedChar[ch].State = (uint8_t)legacyState;
+        s_charState[ch] = legacyState;
+        s_lastWatchState[1] = legacyState;
+        s_lastWatchCp[1].clear();
+        PlaySound((legacyState >= 4 && legacyState <= 6) ? SFX_Transform : SFX_PlayerGrow);
+        saveCustomPowerupsToDisk();
+        return;
+    }
+
+    if(npcId == 90 || npcId == 186 || npcId == 187 || npcId == 273)
+    {
+        Lives = std::min(99, Lives + 1);
+        PlaySound(SFX_1up);
+        saveCustomPowerupsToDisk();
+        return;
+    }
+
+    if(npcId == 293)
+    {
+        if(Player[1].HeldBonus == 0)
+        {
+            Player[1].HeldBonus = 293;
+            SavedChar[ch].HeldBonus = 293;
+            s_charHeldBonus[ch] = 293;
+            PlaySound(SFX_GotItem);
+        }
+        else
+        {
+            s_pendingStarman = true;
+            PlaySound(SFX_Transform);
+        }
+        saveCustomPowerupsToDisk();
+        return;
+    }
+
+    std::string cpName;
+    int baseState = 2;
+    bool isSmoke = false;
+    if(s_L)
+    {
+        lua_getglobal(s_L, "_XTechBuiltinMods");
+        if(lua_istable(s_L, -1))
+        {
+            lua_getfield(s_L, -1, "customPowerups");
+            if(lua_istable(s_L, -1))
+            {
+                lua_getfield(s_L, -1, "_itemToPowerup");
+                if(lua_istable(s_L, -1))
+                {
+                    lua_rawgeti(s_L, -1, npcId);
+                    if(lua_isstring(s_L, -1))
+                        cpName = lua_tostring(s_L, -1);
+                    lua_pop(s_L, 1);
+                }
+                lua_pop(s_L, 1);
+
+                if(!cpName.empty())
+                {
+                    lua_getfield(s_L, -1, "_powerups");
+                    if(lua_istable(s_L, -1))
+                    {
+                        lua_getfield(s_L, -1, cpName.c_str());
+                        if(lua_istable(s_L, -1))
+                        {
+                            lua_getfield(s_L, -1, "basePowerup");
+                            if(lua_isnumber(s_L, -1)) baseState = (int)lua_tointeger(s_L, -1);
+                            lua_pop(s_L, 1);
+                            lua_getfield(s_L, -1, "forcedStateType");
+                            if(lua_isnumber(s_L, -1) && (int)lua_tointeger(s_L, -1) == 2) isSmoke = true;
+                            lua_pop(s_L, 1);
+                        }
+                        lua_pop(s_L, 1);
+                    }
+                    lua_pop(s_L, 1);
+
+                    lua_getfield(s_L, -1, "setPowerup");
+                    if(lua_isfunction(s_L, -1))
+                    {
+                        lua_pushstring(s_L, cpName.c_str());
+                        pushPlayer(s_L, 1);
+                        lua_pushboolean(s_L, 1);
+                        if(lua_pcall(s_L, 3, 0, 0) != 0) reportError(s_L, "invSetCP");
+                    }
+                    else lua_pop(s_L, 1);
+                }
+            }
+            lua_pop(s_L, 1);
+        }
+        lua_pop(s_L, 1);
+    }
+
+    if(!cpName.empty())
+    {
+        if(baseState < 1 || baseState > numStates) baseState = 2;
+        Player[1].State = (uint8_t)baseState;
+        SavedChar[ch].State = (uint8_t)baseState;
+        s_sessionPowerup[1] = cpName;
+        s_sessionItemId[1] = npcId;
+        s_customPowerup[1] = cpName;
+        s_customPowerupItemId[1] = npcId;
+        s_charCustomPowerup[ch] = cpName;
+        s_charCustomItemId[ch] = npcId;
+        s_charState[ch] = baseState;
+        s_lastWatchState[1] = baseState;
+        s_lastWatchHeld[1] = (int)Player[1].HeldBonus;
+        s_lastWatchCp[1] = cpName;
+        PlaySound(isSmoke ? SFX_Transform : SFX_PlayerGrow);
+        saveCustomPowerupsToDisk();
+        return;
+    }
+
+    Player[1].HeldBonus = (vbint_t)npcId;
+    SavedChar[ch].HeldBonus = (uint16_t)npcId;
+    s_charHeldBonus[ch] = npcId;
+    PlaySound(SFX_GotItem);
+    saveCustomPowerupsToDisk();
+}
+
+bool isWorldInventoryOpen()
+{
+    return s_worldInvOpen;
+}
+
+void handleWorldInventoryInput()
+{
+    if(numPlayers < 1) return;
+    bool curDrop = Player[1].Controls.Drop;
+    bool curAltRun = Player[1].Controls.AltRun;
+    bool curLeft = Player[1].Controls.Left;
+    bool curRight = Player[1].Controls.Right;
+    bool curJump = Player[1].Controls.Jump;
+    bool curAltJump = Player[1].Controls.AltJump;
+    bool curStart = Player[1].Controls.Start;
+
+    if((curDrop && !s_worldInvPrevDrop) || (curAltRun && !s_worldInvPrevAltRun))
+    {
+        s_worldInvOpen = !s_worldInvOpen;
+        playWorldInvSfx("item-panel.ogg", SFX_Pause);
+    }
+    else if(s_worldInvOpen)
+    {
+        if((curAltJump && !s_worldInvPrevAltJump) || (curStart && !s_worldInvPrevStart))
+        {
+            s_worldInvOpen = false;
+            playWorldInvSfx("item-panel.ogg", SFX_Pause);
+        }
+        else if(curLeft && !s_worldInvPrevLeft)
+        {
+            if(s_worldInvCursor > 0)
+            {
+                s_worldInvCursor--;
+                PlaySound(SFX_Slide);
+            }
+            if(s_worldInvCursor < s_worldInvScroll)
+                s_worldInvScroll = s_worldInvCursor;
+        }
+        else if(curRight && !s_worldInvPrevRight)
+        {
+            if(s_worldInvCursor + 1 < (int)s_smb3Inventory.size())
+            {
+                s_worldInvCursor++;
+                PlaySound(SFX_Slide);
+            }
+            if(s_worldInvCursor >= s_worldInvScroll + 12)
+                s_worldInvScroll = s_worldInvCursor - 11;
+        }
+        else if(curJump && !s_worldInvPrevJump)
+        {
+            if(!s_smb3Inventory.empty() && s_worldInvCursor >= 0 && s_worldInvCursor < (int)s_smb3Inventory.size())
+            {
+                equipSmb3InventoryItem(s_worldInvCursor);
+                s_worldInvOpen = false;
+            }
+        }
+    }
+
+    s_worldInvPrevDrop = curDrop;
+    s_worldInvPrevAltRun = curAltRun;
+    s_worldInvPrevLeft = curLeft;
+    s_worldInvPrevRight = curRight;
+    s_worldInvPrevJump = curJump;
+    s_worldInvPrevAltJump = curAltJump;
+    s_worldInvPrevStart = curStart;
+
+    if(s_worldInvOpen)
+    {
+        Player[1].Controls.Up = false;
+        Player[1].Controls.Down = false;
+        Player[1].Controls.Left = false;
+        Player[1].Controls.Right = false;
+        Player[1].Controls.Jump = false;
+        Player[1].Controls.AltJump = false;
+        Player[1].Controls.Start = false;
+    }
+}
+
+void drawWorldInventory(int screenLeft, int screenTop, int screenW)
+{
+    if(!s_worldInvOpen) return;
+    if(!s_titleBoxTried)
+    {
+        s_titleBoxTried = true;
+        std::string tp = resolveFileAny("title-box.png", true);
+        if(tp.empty()) tp = resolveFileAny("graphics/title-box.png", true);
+        if(tp.empty()) tp = resolveFileAny("powerups/title-box.png", true);
+        if(!tp.empty())
+        {
+            s_titleBoxPic = std::make_unique<StdPicture>();
+            XRender::lazyLoadPicture(*s_titleBoxPic, tp);
+        }
+    }
+
+    int panelW = (s_titleBoxPic && s_titleBoxPic->inited && s_titleBoxPic->w > 0) ? s_titleBoxPic->w : 608;
+    int panelH = (s_titleBoxPic && s_titleBoxPic->inited && s_titleBoxPic->h > 0) ? s_titleBoxPic->h : 56;
+    int boxX = screenLeft + (screenW - panelW) / 2;
+    int boxY = screenTop + 12;
+
+    if(s_titleBoxPic && s_titleBoxPic->inited)
+        XRender::renderTextureBasic(boxX, boxY, *s_titleBoxPic);
+    else
+    {
+        XRender::renderRect(boxX, boxY, panelW, panelH, XTColor(16, 20, 48, 235), true);
+        XRender::renderRect(boxX, boxY, panelW, panelH, XTColor(255, 215, 0, 255), false);
+    }
+
+    int total = (int)s_smb3Inventory.size();
+    if(total == 0)
+    {
+        SuperPrint("EMPTY", 3, boxX + panelW / 2 - 42, boxY + panelH / 2 - 8, XTColor(240, 240, 255, 255));
+        return;
+    }
+
+    if(s_worldInvCursor >= total) s_worldInvCursor = total - 1;
+    if(s_worldInvCursor < 0) s_worldInvCursor = 0;
+
+    const int visSlots = std::max(1, std::min(12, (panelW - 24) / 48));
+    if(s_worldInvCursor < s_worldInvScroll) s_worldInvScroll = s_worldInvCursor;
+    if(s_worldInvCursor >= s_worldInvScroll + visSlots) s_worldInvScroll = s_worldInvCursor - visSlots + 1;
+    if(s_worldInvScroll < 0) s_worldInvScroll = 0;
+
+    const int slotStep = 48;
+    int startX = boxX + (panelW - visSlots * slotStep) / 2;
+
+    if(s_worldInvScroll > 0)
+        SuperPrint("<", 3, boxX + 6, boxY + panelH / 2 - 8, XTColor(255, 225, 80, 255));
+    if(s_worldInvScroll + visSlots < total)
+        SuperPrint(">", 3, boxX + panelW - 18, boxY + panelH / 2 - 8, XTColor(255, 225, 80, 255));
+
+    for(int s = 0; s < visSlots && (s_worldInvScroll + s) < total; ++s)
+    {
+        int idx = s_worldInvScroll + s;
+        int npcId = s_smb3Inventory[idx];
+        int slotX = startX + s * slotStep;
+        int slotY = boxY + (panelH - 32) / 2;
+
+        if(StdPicture* icon = getOrLoadNpcIcon(npcId))
+        {
+            int sw = (NPCWidthGFX(npcId) > 0) ? NPCWidthGFX(npcId) : NPCWidth(npcId);
+            int sh = (NPCHeightGFX(npcId) > 0) ? NPCHeightGFX(npcId) : NPCHeight(npcId);
+            if(sw <= 0 || sw > icon->w) sw = std::min(32, icon->w);
+            if(sh <= 0 || sh > icon->h) sh = std::min(32, icon->h);
+            int dw = sw, dh = sh;
+            if(dw > 36 || dh > 36)
+            {
+                double scF = std::min(36.0 / dw, 36.0 / dh);
+                dw = std::max(1, (int)(dw * scF));
+                dh = std::max(1, (int)(dh * scF));
+            }
+            int dx = slotX + (slotStep - dw) / 2;
+            int dy = boxY + (panelH - dh) / 2;
+            XRender::renderTextureScaleEx(dx, dy, dw, dh, *icon, 0, 0, sw, sh, 0, nullptr, X_FLIP_NONE, XTColor(255, 255, 255, 255));
+        }
+        else
+        {
+            SuperPrint(std::to_string(npcId), 3, slotX + 8, slotY + 8, XTColor(255, 255, 255, 255));
+        }
+
+        if(idx == s_worldInvCursor)
+        {
+            int cx = slotX + 3, cy = boxY + (panelH - 42) / 2, cw = 42, ch = 42;
+            XTColor yc(255, 230, 60, 255);
+            XRender::renderRect(cx, cy, cw, 2, yc, true);
+            XRender::renderRect(cx, cy + ch - 2, cw, 2, yc, true);
+            XRender::renderRect(cx, cy, 2, ch, yc, true);
+            XRender::renderRect(cx + cw - 2, cy, 2, ch, yc, true);
         }
     }
 }

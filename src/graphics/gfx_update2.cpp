@@ -560,6 +560,9 @@ void UpdateGraphics2(bool skipRepaint)
             XRender::renderTextureBasic(pX + 40, vScreen[Z].ScreenTop - 62, GFX.Interface[1]);
             SuperPrint(std::to_string(numStars), 1, pX + 62, vScreen[Z].ScreenTop - 62);
         }
+#ifdef THEXTECH_ENABLE_LUAU
+        LuaEngine::drawWorldInventory(vScreen[Z].ScreenLeft, vScreen[Z].ScreenTop, vScreen[Z].Width);
+#endif
 
         // Print the level's name
         if(WorldPlayer[1].LevelIndex)

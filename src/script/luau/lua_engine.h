@@ -46,6 +46,9 @@ namespace LuaEngine
     void onClearGame();
     bool drawWorldCustomPlayer(int drawX, int drawY, int wpW, int wpH);
     void drawWorldCustomHud(int screenLeft, int screenTop, int screenW);
+    bool isWorldInventoryOpen();
+    void handleWorldInventoryInput();
+    void drawWorldInventory(int screenLeft, int screenTop, int screenW);
 }
 
 #endif

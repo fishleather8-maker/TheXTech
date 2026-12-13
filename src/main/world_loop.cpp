@@ -25,6 +25,9 @@
 #include <sdl_proxy/sdl_stdinc.h>
 
 #include "../globals.h"
+#ifdef THEXTECH_ENABLE_LUAU
+#include "../script/luau/lua_engine.h"
+#endif
 #include "../frame_timer.h"
 #include "../game_main.h"
 #include "../sound.h"
@@ -404,6 +407,9 @@ void WorldLoop()
             PauseInit(PauseCode::PauseScreen, 0);
             return;
         }
+#ifdef THEXTECH_ENABLE_LUAU
+        LuaEngine::handleWorldInventoryInput();
+#endif
 
         for(int i = 1; i <= numPlayers; i++)
         {
