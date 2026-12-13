@@ -5740,6 +5740,7 @@ registerEvent({ fn = function(v, r)
 end }, "onPostNPCKill", "fn")
 registerEvent({ fn = _XTechPowerupsHurt }, "onPlayerHurt", "fn")
 
+SaveData = SaveData or { _basegame = { starcoinCounter = 0 } }
 package = package or { loaded = {} }
 package.loaded = package.loaded or {}
 Colliders = colliders
