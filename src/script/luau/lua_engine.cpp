@@ -7591,7 +7591,7 @@ static void equipSmb3InventoryItem(int idx)
     {
         if(Player[1].HeldBonus == 0)
         {
-            Player[1].HeldBonus = 293;
+            Player[1].HeldBonus = NPCID(293);
             SavedChar[ch].HeldBonus = 293;
             s_charHeldBonus[ch] = 293;
             PlaySound(SFX_GotItem);
@@ -7681,7 +7681,7 @@ static void equipSmb3InventoryItem(int idx)
         return;
     }
 
-    Player[1].HeldBonus = (vbint_t)npcId;
+    Player[1].HeldBonus = NPCID(npcId);
     SavedChar[ch].HeldBonus = (uint16_t)npcId;
     s_charHeldBonus[ch] = npcId;
     PlaySound(SFX_GotItem);
