@@ -4452,7 +4452,7 @@ function _XTechRebuildPowerupList()
     end
 end
 NPC.POWERUP_MAP = setmetatable({}, { __index = function(_, id)
-    if _vanillaPowerups[id] then return true end
+    if _vanillaPowerups[id] or id == 293 or id == 302 or id == 303 or id == 304 or id == 305 or id == 307 then return true end
     local c = _npcCfgStore[id]
     if c and c.powerup == true then return true end
     if cp and ((cp._npcToPowerup and cp._npcToPowerup[id]) or (cp._itemToPowerup and cp._itemToPowerup[id])) then return true end
@@ -5520,11 +5520,6 @@ function cp.addPowerup(name, libPath, items)
         NPC.register(itemID, {
             onTouch = function(v, p)
                 if p.forcedState ~= 0 or p.deathTimer > 0 then return true end
-                do
-                    local tok = { cancelled = false }
-                    _XTechDispatchEvent("onNPCCollect", tok, v, p)
-                    if tok.cancelled then return true end
-                end
                 if cp.getCurrentName(p) == name then
                     local snd = (type(lib.collectSounds) == "table" and lib.collectSounds.reserve) or (type(lib.apSounds) == "table" and lib.apSounds.reserve) or 12
                     SFX.play(snd)
@@ -6582,6 +6577,14 @@ bool onTouchNPC(int npcIdx, int plrIdx)
     if(it == s_npcCallbacks.end() || it->second.onTouch == XTECH_NOREF)
         return false;
 
+    if(!(NPC[npcIdx].Effect == NPCEFF_DROP_ITEM && NPC[npcIdx].Effect3 != 0) &&
+       NPC[npcIdx].CantHurtPlayer != plrIdx &&
+       (it->second.powerup || it->second.isInteractable || NPCTraits[id].IsABonus))
+    {
+        if(onCollectNPC(npcIdx, plrIdx))
+            return true;
+    }
+
     refGet(s_L, it->second.onTouch);
     pushNPC(s_L, npcIdx);
     pushPlayer(s_L, plrIdx);
@@ -6984,6 +6987,24 @@ bool onCollectNPC(int npcIdx, int plrIdx)
         lua_pop(s_L, 1);
     }
     lua_pop(s_L, 1);
+
+    if(!cancelled)
+    {
+        lua_getglobal(s_L, "onNPCCollect");
+        if(lua_isfunction(s_L, -1))
+        {
+            lua_newtable(s_L);
+            lua_pushboolean(s_L, 0); lua_setfield(s_L, -2, "cancelled");
+            lua_pushvalue(s_L, -1); lua_insert(s_L, -3);
+            pushNPC(s_L, npcIdx);
+            pushPlayer(s_L, plrIdx);
+            if(lua_pcall(s_L, 3, 0, 0) != 0) { reportError(s_L, "onNPCCollect"); lua_pop(s_L, 1); }
+            else { lua_getfield(s_L, -1, "cancelled"); if(lua_toboolean(s_L, -1)) cancelled = true; lua_pop(s_L, 2); }
+        }
+        else
+            lua_pop(s_L, 1);
+    }
+
     return cancelled;
 }
 bool onBlockHit(int blkIdx, bool fromAbove, int plrIdx)
