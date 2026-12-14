@@ -177,8 +177,18 @@ static bool s_worldCloudActive = false;
 static bool s_pendingWorldHammer = false;
 static int s_pendingHammerInvIdx = -1;
 static std::string s_pendingAnchorLevelPath;
+static std::string s_entryPowerup[MAX_PLR_SLOTS];
+static int s_entryItemId[MAX_PLR_SLOTS] = {};
+static int s_entryState[MAX_PLR_SLOTS] = {};
+static bool s_entryDone = false;
+static bool s_inLevelRestart = false;
 static std::unique_ptr<StdPicture> s_cloudPic;
 static bool s_cloudTried = false;
+static bool s_anchorAnimActive = false;
+static double s_anchorShipX = 0.0;
+static double s_anchorShipY = 0.0;
+static int s_anchorAnimTick = 0;
+static std::string s_anchorTargetPath;
 int s_lastWatchState[MAX_PLR_SLOTS] = {};
 int s_lastWatchHeld[MAX_PLR_SLOTS] = {};
 std::string s_lastWatchCp[MAX_PLR_SLOTS];
@@ -6019,6 +6029,7 @@ static std::string getCpSavePathForWorld(const std::string& worldFilePath, int s
 
 static void writeCpFile(const std::string& worldFilePath, int saveSlot)
 {
+    if(TestLevel || LevelEditor || GameMenu || GameOutro || saveSlot <= 0) return;
     std::string path = getCpSavePathForWorld(worldFilePath, saveSlot);
     if(path.empty()) return;
     std::string data;
@@ -6051,6 +6062,8 @@ static void writeCpFile(const std::string& worldFilePath, int saveSlot)
 
 void saveCustomPowerupsToDisk()
 {
+    if(TestLevel || LevelEditor || GameMenu || GameOutro || selSave <= 0)
+        return;
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
     {
         int ch = (int)Player[i].Character;
@@ -6185,6 +6198,9 @@ void unload()
 
 void onWorldLoad()
 {
+    s_anchorAnimActive = false;
+    s_anchorAnimTick = 0;
+    s_anchorTargetPath.clear();
     s_titleBoxPic.reset();
     s_titleBoxTried = false;
     s_cloudPic.reset();
@@ -6192,6 +6208,8 @@ void onWorldLoad()
     s_pendingWorldHammer = false;
     s_pendingHammerInvIdx = -1;
     s_pendingAnchorLevelPath.clear();
+    s_entryDone = false;
+    s_inLevelRestart = false;
     s_worldInvOpen = false;
     s_worldInvPrevDrop = true;
     s_worldInvPrevAltRun = true;
@@ -6321,13 +6339,51 @@ void onLevelLoad()
         }
     }
 
+    // Isolate Editor Test (TestLevel) completely from Episode powerups, and restore entry snapshot on Restart Level
+    if(TestLevel)
+    {
+        for(int i = 0; i < MAX_PLR_SLOTS; ++i)
+        {
+            s_sessionPowerup[i].clear();
+            s_sessionItemId[i] = 0;
+            s_lastWatchCp[i].clear();
+        }
+        s_entryDone = false;
+        s_inLevelRestart = false;
+    }
+    else if(s_inLevelRestart && s_entryDone)
+    {
+        for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
+        {
+            s_sessionPowerup[i] = s_entryPowerup[i];
+            s_sessionItemId[i] = s_entryItemId[i];
+            if(Checkpoint.empty() && s_entryState[i] >= 1 && s_entryState[i] <= numStates)
+                Player[i].State = (uint8_t)s_entryState[i];
+        }
+        s_inLevelRestart = false;
+    }
+    else if(!s_entryDone)
+    {
+        for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
+        {
+            int ch = (int)Player[i].Character;
+            std::string ep = s_sessionPowerup[i];
+            int ei = s_sessionItemId[i];
+            if(ep.empty() && ch >= 1 && ch <= 5) { ep = s_charCustomPowerup[ch]; ei = s_charCustomItemId[ch]; }
+            s_entryPowerup[i] = ep;
+            s_entryItemId[i] = ei;
+            s_entryState[i] = (int)Player[i].State;
+        }
+        s_entryDone = true;
+    }
+
     // Restore active custom powerup from session / character save cache!
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
     {
-        std::string cpName = s_sessionPowerup[i];
-        int cpItem = s_sessionItemId[i];
+        std::string cpName = TestLevel ? std::string("") : s_sessionPowerup[i];
+        int cpItem = TestLevel ? 0 : s_sessionItemId[i];
         int ch = (int)Player[i].Character;
-        if(cpName.empty() && ch >= 1 && ch <= 5)
+        if(!TestLevel && cpName.empty() && ch >= 1 && ch <= 5)
         {
             cpName = s_charCustomPowerup[ch];
             cpItem = s_charCustomItemId[ch];
@@ -6382,6 +6438,7 @@ void onTick()
         if(s_L) unload();
         for(int i = 0; i < MAX_PLR_SLOTS; ++i)
         {
+            if(LevelEditor || GameMenu) { s_sessionPowerup[i].clear(); s_sessionItemId[i] = 0; s_lastWatchCp[i].clear(); }
             s_customPowerup[i].clear();
             s_customPowerupTexId[i] = 0;
         s_customPowerupIniId[i] = 0;
@@ -7308,6 +7365,7 @@ void onLoadGame(const std::string& worldFilePath, int saveSlot)
 {
     for(int c = 1; c <= 5; ++c) { s_charCustomPowerup[c].clear(); s_charCustomItemId[c] = 0; s_charState[c] = (int)SavedChar[c].State; s_charHeldBonus[c] = (int)SavedChar[c].HeldBonus; }
     for(int i = 0; i < MAX_PLR_SLOTS; ++i) { s_sessionPowerup[i].clear(); s_sessionItemId[i] = 0; }
+    s_entryDone = false; s_inLevelRestart = false;
     s_smb3Inventory.clear(); s_worldInvOpen = false; s_worldInvCursor = 0; s_worldInvScroll = 0; s_pendingStarman = false; s_worldCloudActive = false; s_pendingWorldHammer = false; s_pendingHammerInvIdx = -1; s_pendingAnchorLevelPath.clear();
 
     std::string path = getCpSavePathForWorld(worldFilePath, saveSlot);
@@ -7421,6 +7479,7 @@ void onLoadGame(const std::string& worldFilePath, int saveSlot)
 void onClearGame()
 {
     for(int c = 1; c <= 5; ++c) { s_charCustomPowerup[c].clear(); s_charCustomItemId[c] = 0; s_charState[c] = 1; s_charHeldBonus[c] = 0; }
+    s_entryDone = false; s_inLevelRestart = false;
     s_smb3Inventory.clear(); s_worldInvOpen = false; s_worldInvCursor = 0; s_worldInvScroll = 0; s_pendingStarman = false; s_worldCloudActive = false; s_pendingWorldHammer = false; s_pendingHammerInvIdx = -1; s_pendingAnchorLevelPath.clear();
     for(int i = 0; i < MAX_PLR_SLOTS; ++i)
     {
@@ -7623,7 +7682,19 @@ static void equipSmb3InventoryItem(int idx)
         s_smb3Inventory.erase(s_smb3Inventory.begin() + idx);
         if(s_worldInvCursor >= (int)s_smb3Inventory.size() && s_worldInvCursor > 0) s_worldInvCursor--;
         if(s_worldInvScroll > s_worldInvCursor) s_worldInvScroll = s_worldInvCursor;
-        s_pendingAnchorLevelPath = foundPath;
+        if(g_anchorAirshipType > 0 && g_anchorAirshipType <= maxLevelType && GFXLevelBMP[g_anchorAirshipType].inited)
+        {
+            s_anchorAnimActive = true;
+            s_anchorTargetPath = foundPath;
+            s_anchorAnimTick = 0;
+            s_anchorShipX = numToD(WorldPlayer[1].Location.X) + 420.0;
+            s_anchorShipY = numToD(WorldPlayer[1].Location.Y) - 72.0;
+            PlaySound(SFX_Bullet);
+        }
+        else
+        {
+            s_pendingAnchorLevelPath = foundPath;
+        }
         s_worldInvOpen = false;
         saveCustomPowerupsToDisk();
         return;
@@ -7976,6 +8047,33 @@ void drawWorldInventory(int screenLeft, int screenTop, int screenW)
     }
 }
 
+void onLevelRestart()
+{
+    s_inLevelRestart = true;
+}
+
+void onEditorTestStart()
+{
+    for(int i = 0; i < MAX_PLR_SLOTS; ++i)
+    {
+        s_sessionPowerup[i].clear();
+        s_sessionItemId[i] = 0;
+        s_customPowerup[i].clear();
+        s_customPowerupTexId[i] = 0;
+        s_customPowerupIniId[i] = 0;
+        s_customPowerupItemId[i] = 0;
+        s_lastWatchCp[i].clear();
+        s_hideSprite[i] = false;
+    }
+    s_entryDone = false;
+    s_inLevelRestart = false;
+}
+
+void onEditorTestEnd()
+{
+    onEditorTestStart();
+}
+
 bool isWorldCloudActive()
 {
     return s_worldCloudActive;
@@ -8049,6 +8147,48 @@ void drawWorldCloud(int drawX, int drawY, int wpH)
     {
         XRender::renderRect(cx - 2, cy + 12, 36, 14, XTColor(245, 250, 255, 220), true);
     }
+}
+
+bool isAnchorAnimActive()
+{
+    return s_anchorAnimActive;
+}
+
+bool tickAnchorAnim(std::string& outPath)
+{
+    if(!s_anchorAnimActive) return false;
+    s_anchorAnimTick++;
+    double targetX = numToD(WorldPlayer[1].Location.X);
+    double targetY = numToD(WorldPlayer[1].Location.Y) - 12.0;
+    s_anchorShipX -= 6.5;
+    if(s_anchorShipX < targetX) s_anchorShipX = targetX;
+    s_anchorShipY += (targetY - s_anchorShipY) * 0.12;
+    if((s_anchorAnimTick % 16) == 1)
+        PlaySound(SFX_Slide);
+    if(s_anchorShipX <= targetX + 1.0)
+    {
+        s_anchorAnimActive = false;
+        outPath = s_anchorTargetPath;
+        s_anchorTargetPath.clear();
+        return !outPath.empty();
+    }
+    return false;
+}
+
+void drawAnchorAnim(int camX, int camY)
+{
+    if(!s_anchorAnimActive) return;
+    int lt = g_anchorAirshipType;
+    if(lt < 1 || lt > maxLevelType || !GFXLevelBMP[lt].inited) return;
+    StdPicture& pic = GFXLevelBMP[lt];
+    int w = pic.w;
+    int h = GFXLevelBig[lt] ? pic.h : std::min(32, pic.h);
+    int sy = (!GFXLevelBig[lt] && pic.h >= 64) ? (32 * LevelFrame[lt]) : 0;
+    if(sy + h > pic.h) sy = 0;
+    double bob = std::sin(s_anchorAnimTick * 0.22) * 3.0;
+    int dx = camX + (int)(s_anchorShipX + 0.5);
+    int dy = camY + (int)(s_anchorShipY + bob + 0.5);
+    XRender::renderTextureBasic(dx, dy, w, h, pic, 0, sy);
 }
 
 

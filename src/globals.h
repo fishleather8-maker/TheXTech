@@ -1213,6 +1213,7 @@ struct Scene_t
     vbint_t Type = 0;
 //    Active As Boolean 'if false this won't be shown. used for paths that become available on a scene
     bool Active = false;
+    bool HammerBreak = false;
 //End Type
 
     TinyLocation_t FullLocation() const;
@@ -1523,6 +1524,7 @@ extern std::string StartLevel;
 extern bool NoMap;
 //Public RestartLevel As Boolean 'restart the level on death
 extern bool RestartLevel;
+extern int g_anchorAirshipType;
 //! Per-level stars showing policy
 extern int WorldStarsShowPolicy;
 //Public LevelChop(0 To maxSections) As Single 'for drawing backgrounds when the level has been shrunk

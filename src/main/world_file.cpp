@@ -200,6 +200,7 @@ bool OpenWorld_Head(void* userdata, WorldHead& wld)
 
     // world extra settings:
     WldxCustomParams.clear();
+    g_anchorAirshipType = 0;
     SubHubLevels.clear();
 
     Strings::dealloc(g_recentWorldIntro);
@@ -532,6 +533,39 @@ bool OpenWorld_Post(const WorldLoad& load)
         treeWorldTileAdd(A);
     for(int A = 1; A <= numScenes; A++)
         treeWorldSceneAdd(A);
+    {
+        Files::Data md = Files::load_file(FilePath + ".smb3meta");
+        if(!md.empty())
+        {
+            std::string txt(md.c_str(), md.size());
+            size_t pos = 0;
+            while(pos < txt.size())
+            {
+                size_t eol = txt.find('\n', pos);
+                if(eol == std::string::npos) eol = txt.size();
+                std::string line = txt.substr(pos, eol - pos);
+                pos = eol + 1;
+                if(!line.empty() && line.back() == '\r') line.pop_back();
+                if(line.rfind("ANCHOR_GFX=", 0) == 0)
+                {
+                    int ag = std::atoi(line.substr(11).c_str());
+                    if(ag >= 0 && ag <= maxLevelType) g_anchorAirshipType = ag;
+                }
+                else if(line.rfind("HAMMER_SCENE=", 0) == 0)
+                {
+                    int sx = 0, sy = 0, st = 0;
+                    if(std::sscanf(line.c_str() + 13, "%d,%d,%d", &sx, &sy, &st) == 3)
+                    {
+                        for(int A = 1; A <= numScenes; ++A)
+                        {
+                            if((int)Scene[A].Location.X == sx && (int)Scene[A].Location.Y == sy && (int)Scene[A].Type == st)
+                                Scene[A].HammerBreak = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // the version targeting below is from SMBX 1.3
     const int FileRelease = load.FileRelease;
@@ -637,6 +671,7 @@ void ClearWorld(bool quick)
     NoMap = false;
     IsEpisodeIntro = false;
     WldxCustomParams.clear();
+    g_anchorAirshipType = 0;
     SubHubLevels.clear();
     StartLevel.clear();
     BeatTheGame = false;

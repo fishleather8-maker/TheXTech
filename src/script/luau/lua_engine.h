@@ -11,6 +11,9 @@ struct StdPicture;
 namespace LuaEngine
 {
     void onLevelLoad();
+    void onLevelRestart();
+    void onEditorTestStart();
+    void onEditorTestEnd();
     void onWorldLoad();
     void unload();
     void onTick();
@@ -55,6 +58,9 @@ namespace LuaEngine
     void finishWorldHammer(bool used);
     bool takePendingAnchorLevel(std::string& outPath);
     void drawWorldCloud(int drawX, int drawY, int wpH);
+    bool isAnchorAnimActive();
+    bool tickAnchorAnim(std::string& outPath);
+    void drawAnchorAnim(int camX, int camY);
 }
 
 #endif

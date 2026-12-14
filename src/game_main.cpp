@@ -36,6 +36,9 @@
 #include <Utils/files.h>
 #include <Utils/strings.h>
 #include <Archives/archives.h>
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include <AppPath/app_path.h>
 #include <Integrator/integrator.h>
 #include <PGE_File_Formats/file_formats.h>
@@ -1645,6 +1648,9 @@ int GameMain(const CmdLineSetup_t &setup)
                     TestLevel = false;
                     LevelEditor = true;
                     GameMenu = false;
+#ifdef THEXTECH_ENABLE_LUAU
+                    LuaEngine::onEditorTestEnd();
+#endif
                     SetupPlayers();
 
                     // reopen the temporary level (FullFileName)

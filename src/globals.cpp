@@ -100,6 +100,7 @@ bool GoToLevelNoGameThing = false;
 std::string StartLevel;
 bool NoMap = false;
 bool RestartLevel = false;
+int g_anchorAirshipType = 0;
 int WorldStarsShowPolicy = -1;
 // float LevelChop[maxSections + 1];
 // RangeArr<int, -FLBlocks, FLBlocks> FirstBlock;

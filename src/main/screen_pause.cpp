@@ -32,6 +32,9 @@
 #include <Logger/logger.h>
 
 #include "../globals.h"
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 
 #include "../player.h"
 #include "../sound.h"
@@ -113,6 +116,9 @@ static bool s_RestartLevel()
     XRender::repaint();
     EndLevel = true;
     LevelBeatCode = BEATCODE_RESTART;
+#ifdef THEXTECH_ENABLE_LUAU
+    LuaEngine::onLevelRestart();
+#endif
     StopMusic();
     XEvents::doEvents();
     return true;

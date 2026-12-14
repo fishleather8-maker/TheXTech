@@ -29,6 +29,9 @@
 #include <fmt_format_ne.h>
 
 #include "globals.h"
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include "config.h"
 #include "editor.h"
 #include "graphics.h"
@@ -2679,6 +2682,9 @@ void zTestLevel(bool magicHand, bool interProcess)
 
     LevelEditor = false;
     TestLevel = true;
+#ifdef THEXTECH_ENABLE_LUAU
+    LuaEngine::onEditorTestStart();
+#endif
 
     // assign players to screens
     InitScreens();

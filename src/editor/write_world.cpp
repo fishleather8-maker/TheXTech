@@ -24,6 +24,8 @@
 #include "main/game_info.h"
 #include <PGE_File_Formats/file_formats.h>
 #include <AppPath/app_path.h>
+#include <Utils/files.h>
+#include <cstdio>
 #include "Logger/logger.h"
 
 void SaveWorld(const std::string& FilePath, int format, int version)   // Saves the world!
@@ -162,6 +164,31 @@ void SaveWorld(const std::string& FilePath, int format, int version)   // Saves 
         pLogWarning("Error while saving the level file: %s", out.meta.ERROR_info.c_str());
         PlaySound(SFX_Smash);
         return;
+    }
+
+    {
+        std::string metaPath = FilePath + ".smb3meta";
+        std::string meta;
+        if(g_anchorAirshipType > 0)
+            meta += "ANCHOR_GFX=" + std::to_string(g_anchorAirshipType) + "\n";
+        for(int i = 1; i <= numScenes; ++i)
+        {
+            if(Scene[i].HammerBreak)
+                meta += "HAMMER_SCENE=" + std::to_string((int)Scene[i].Location.X) + "," + std::to_string((int)Scene[i].Location.Y) + "," + std::to_string((int)Scene[i].Type) + "\n";
+        }
+        if(!meta.empty())
+        {
+            if(FILE* fp = Files::utf8_fopen(metaPath.c_str(), "wb"))
+            {
+                std::fwrite(meta.data(), 1, meta.size(), fp);
+                std::fflush(fp);
+                std::fclose(fp);
+            }
+        }
+        else if(Files::fileExists(metaPath))
+        {
+            Files::deleteFile(metaPath);
+        }
     }
 
     AppPathManager::syncFs();

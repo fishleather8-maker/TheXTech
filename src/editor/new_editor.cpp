@@ -2465,6 +2465,33 @@ void EditorScreen::UpdateWorldSettingsScreen(CallMode mode)
 
     SuperPrintR(mode, fmt::format_ne(g_editorStrings.worldCreditIndex, m_special_subpage + 1), 3, 144, 342);
     SuperPrintR(mode, WorldCredits[m_special_subpage + 1], 3, 144, 360);
+
+    // Anchor Airship (level-X.png) selector
+    SuperPrintR(mode, "Anchor Ship:", 3, 10, 418);
+    if(g_anchorAirshipType > 0 && UpdateButton(mode, 180 + 4, 410 + 4, GFX.EIcons, false, 0, 32 * Icon::left, 32, 32))
+    {
+        int prev = g_anchorAirshipType - 1;
+        while(prev > 0 && !GFXLevelBMP[prev].inited) prev--;
+        g_anchorAirshipType = prev;
+    }
+    if(g_anchorAirshipType > 0 && g_anchorAirshipType <= maxLevelType && GFXLevelBMP[g_anchorAirshipType].inited)
+    {
+        int lh = GFXLevelBig[g_anchorAirshipType] ? GFXLevelBMP[g_anchorAirshipType].h : std::min(32, GFXLevelBMP[g_anchorAirshipType].h);
+        int sy = (!GFXLevelBig[g_anchorAirshipType] && GFXLevelBMP[g_anchorAirshipType].h >= 64) ? (32 * LevelFrame[g_anchorAirshipType]) : 0;
+        if(sy + lh > GFXLevelBMP[g_anchorAirshipType].h) sy = 0;
+        UpdateButton(mode, 224 + 4, 410 + 4, GFXLevelBMP[g_anchorAirshipType], false, 0, sy, GFXLevelBMP[g_anchorAirshipType].w, lh);
+        SuperPrintR(mode, fmt::format_ne("level-{}", g_anchorAirshipType), 3, 270, 418);
+    }
+    else
+    {
+        SuperPrintR(mode, "None", 3, 224, 418);
+    }
+    if(g_anchorAirshipType < maxLevelType && UpdateButton(mode, 380 + 4, 410 + 4, GFX.EIcons, false, 0, 32 * Icon::right, 32, 32))
+    {
+        int nxt = g_anchorAirshipType + 1;
+        while(nxt <= maxLevelType && !GFXLevelBMP[nxt].inited) nxt++;
+        if(nxt <= maxLevelType) g_anchorAirshipType = nxt;
+    }
 }
 
 void EditorScreen::UpdateSelectListScreen(CallMode mode)
@@ -4297,7 +4324,12 @@ void EditorScreen::UpdateSceneGrid(CallMode mode, int x, int y, const int* types
 
 void EditorScreen::UpdateSceneScreen(CallMode mode)
 {
-    // Scene GUI (none)
+    if(mode == CallMode::Render)
+        XRender::renderRect(e_ScreenW - 240, 40, 240, e_ScreenH - 40, XTColorF(0.7_n, 0.7_n, 0.9_n, 0.75_n), true);
+
+    if(UpdateCheckBox(mode, e_ScreenW - 240 + 4, 80 + 4, EditorCursor.Scene.HammerBreak))
+        EditorCursor.Scene.HammerBreak = !EditorCursor.Scene.HammerBreak;
+    SuperPrintR(mode, "Hammer Rock", 3, e_ScreenW - 240 + 44, 90);
 
     // SuperPrintR(mode, "SCENERY", 3, 10, 40);
     static const int scenes[] =

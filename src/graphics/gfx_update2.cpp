@@ -308,6 +308,13 @@ void UpdateGraphics2(bool skipRepaint)
                                       camY + scene.Location.Y,
                                       SceneWidth[scene.Type], SceneHeight[scene.Type],
                                       GFXSceneBMP[scene.Type], 0, SceneHeight[scene.Type] * SceneFrame[scene.Type]);
+                if(WorldEditor && scene.HammerBreak)
+                {
+                    XRender::renderRect(camX + scene.Location.X, camY + scene.Location.Y,
+                                        SceneWidth[scene.Type], SceneHeight[scene.Type],
+                                        XTColor(255, 180, 40, 220), false);
+                    SuperPrint("H", 3, camX + scene.Location.X + 2, camY + scene.Location.Y + 2, XTColor(255, 220, 60, 255));
+                }
             }
         }
 
@@ -476,6 +483,7 @@ void UpdateGraphics2(bool skipRepaint)
             LuaEngine::drawWorldCloud(camX + s_round2int(WorldPlayer[1].Location.X),
                                       camY + s_round2int(WorldPlayer[1].Location.Y + WorldPlayer[1].Location.Height) - 10 - WPHeight,
                                       WPHeight);
+        LuaEngine::drawAnchorAnim(camX, camY);
 #endif
 
         if(WorldPlayer[1].LevelIndex)

@@ -424,35 +424,39 @@ void WorldLoop()
                 TinyLocation_t probe = hLoc;
                 probe.X += dx[d];
                 probe.Y += dy[d];
-                for(auto p : treeWorldPathQuery(probe, SORTMODE_ID))
+                bool hasHammerRock = false;
+                for(auto sc2 : treeWorldSceneQuery(probe, SORTMODE_ID))
                 {
-                    WorldPath_t& path = *p;
-                    if(!path.Active && CheckCollision(probe, path.FullLocation()))
+                    Scene_t& scene = *sc2;
+                    if(scene.Active && scene.HammerBreak && CheckCollision(probe, scene.FullLocation()))
                     {
-                        PlaySound(SFX_BlockSmashed);
-                        PathPath(path, false);
-                        hitAny = true;
-                        break;
+                        scene.Active = false;
+                        hasHammerRock = true;
                     }
                 }
-                if(!hitAny)
+                if(hasHammerRock)
                 {
-                    for(auto t : treeWorldLevelQuery(probe, SORTMODE_ID))
+                    PlaySound(SFX_BlockSmashed);
+                    hitAny = true;
+                    TinyLocation_t probe2 = probe;
+                    probe2.X += dx[d];
+                    probe2.Y += dy[d];
+                    for(const TinyLocation_t& qLoc : {probe, probe2})
                     {
-                        WorldLevel_t& lvl = *t;
-                        if(!lvl.Active && CheckCollision(probe, lvl.Location))
+                        for(auto p : treeWorldPathQuery(qLoc, SORTMODE_ID))
                         {
-                            PlaySound(SFX_BlockSmashed);
-                            for(auto sc2 : treeWorldSceneQuery(probe, SORTMODE_ID))
+                            WorldPath_t& path = *p;
+                            if(!path.Active && CheckCollision(qLoc, path.FullLocation()))
+                                PathPath(path, false);
+                        }
+                        for(auto t : treeWorldLevelQuery(qLoc, SORTMODE_ID))
+                        {
+                            WorldLevel_t& lvl = *t;
+                            if(!lvl.Active && CheckCollision(qLoc, lvl.Location))
                             {
-                                Scene_t& scene = *sc2;
-                                if(scene.Active && CheckCollision(probe, scene.FullLocation()))
-                                    scene.Active = false;
+                                lvl.Active = true;
+                                PlaySound(SFX_NewPath);
                             }
-                            lvl.Active = true;
-                            PlaySound(SFX_NewPath);
-                            hitAny = true;
-                            break;
                         }
                     }
                 }
@@ -460,9 +464,20 @@ void WorldLoop()
             LuaEngine::finishWorldHammer(hitAny);
             if(hitAny) SaveGame();
         }
+        if(LuaEngine::isAnchorAnimActive())
+        {
+            Player[1].Controls.Up = false;
+            Player[1].Controls.Down = false;
+            Player[1].Controls.Left = false;
+            Player[1].Controls.Right = false;
+            Player[1].Controls.Jump = false;
+            Player[1].Controls.AltJump = false;
+            Player[1].Controls.Start = false;
+            Player[1].UnStart = false;
+        }
         {
             std::string anchorPath;
-            if(LuaEngine::takePendingAnchorLevel(anchorPath))
+            if(LuaEngine::tickAnchorAnim(anchorPath) || LuaEngine::takePendingAnchorLevel(anchorPath))
             {
                 if(SwapCharAllowed())
                     ConnectScreen::SaveChars();
@@ -610,7 +625,7 @@ resume_from_pause:
                 }
             }
 
-            if(WalkAnywhere || s_wldCanWalk(false))
+            if(WalkAnywhere)
                 WorldPlayer[1].Move = 1;
 
             if(WorldPlayer[1].Move == 0)
@@ -649,7 +664,7 @@ resume_from_pause:
                 }
             }
 
-            if(WalkAnywhere || s_wldCanWalk(false))
+            if(WalkAnywhere)
                 WorldPlayer[1].Move = 2;
             if(WorldPlayer[1].Move == 0)
             {
@@ -687,7 +702,7 @@ resume_from_pause:
                 }
             }
 
-            if(WalkAnywhere || s_wldCanWalk(false))
+            if(WalkAnywhere)
                 WorldPlayer[1].Move = 3;
             if(WorldPlayer[1].Move == 0)
             {
@@ -725,7 +740,7 @@ resume_from_pause:
                 }
             }
 
-            if(WalkAnywhere || s_wldCanWalk(false))
+            if(WalkAnywhere)
                 WorldPlayer[1].Move = 4;
             if(WorldPlayer[1].Move == 0)
             {
@@ -887,7 +902,6 @@ resume_from_pause:
         }
         // else
 
-        if(s_wldCanWalk(false)) WorldPlayer[1].Move3 = false;
         if(WorldPlayer[1].Move3 && WorldPlayer[1].Move == 0)
         {
             if(g_config.world_map_fast_move)
