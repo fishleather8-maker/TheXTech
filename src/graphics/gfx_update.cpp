@@ -37,6 +37,8 @@
 #include <cmath>
 #include "core/render.h"
 
+void TriggerWeatherThunder();
+
 static void DrawSectionWeather(int Z, int S)
 {
     if(S < 0 || S > maxSections) return;
