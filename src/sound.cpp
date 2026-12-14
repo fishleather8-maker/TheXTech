@@ -456,6 +456,8 @@ void RestartMixerX()
         StartMusic(recent_music);
 }
 
+void StopWeatherSound();
+static void clearCustomWeatherCache();
 void QuitMixerX()
 {
     if(!g_mixerLoaded)
@@ -1704,7 +1706,7 @@ static Mix_Chunk* buildWeatherLoopChunk(int kind)
         return ((float)((rng >> 8) & 0xFFFF) / 32767.5f) - 1.0f;
     };
 
-    float lp1 = 0.0f, lp2 = 0.0f, lp3 = 0.0f;
+    float lp1 = 0.0f, lp2 = 0.0f;
     for(int i = 0; i < N; ++i)
     {
         float t = (float)i / (float)N;
