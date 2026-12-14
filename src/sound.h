@@ -252,6 +252,8 @@ void BlockSound();
 // Public Sub UpdateSound() 'checks to loop music and update the soundpause variable
 // checks to loop music and update the soundpause variable
 void UpdateSound();
+void TriggerWeatherThunder();
+void StopWeatherSound();
 
 void UpdateYoshiMusic();
 // EXTRA: Fade out music

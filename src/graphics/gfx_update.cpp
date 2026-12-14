@@ -41,14 +41,26 @@ static void DrawSectionWeather(int Z, int S)
 {
     if(S < 0 || S > maxSections) return;
     int wt = SectionWeather[S];
-    if(wt <= 0 || wt > 8) return;
+    if(wt <= 0 || wt > 11) return;
 
     int scrW = vScreen[Z].Width;
     int scrH = vScreen[Z].Height;
     if(scrW <= 0 || scrH <= 0) return;
 
     struct WPart { float x, y, vx, vy, sz, ph; uint8_t kind; };
-    struct WScreen { int lastType = 0; double prevCamX = 0, prevCamY = 0; uint32_t lastFrame = 0; float tick = 0; bool init = false; WPart p[96]; };
+    struct WScreen {
+        int lastType = 0;
+        double prevCamX = 0, prevCamY = 0;
+        uint32_t lastFrame = 0;
+        float tick = 0;
+        bool init = false;
+        int flash = 0;
+        int boltTimer = 0;
+        int nextBolt = 140;
+        int boltX = 200;
+        uint32_t boltSeed = 1;
+        WPart p[128];
+    };
     static WScreen ws[4];
     int zi = (Z >= 0 && Z < 4) ? Z : 0;
     WScreen& st = ws[zi];
@@ -68,7 +80,12 @@ static void DrawSectionWeather(int Z, int S)
         st.prevCamX = camX;
         st.prevCamY = camY;
         st.lastFrame = (uint32_t)CommonFrame_NotFrozen;
-        for(int i = 0; i < 96; ++i)
+        st.flash = 0;
+        st.boltTimer = 0;
+        st.nextBolt = (wt == 10) ? 95 : 150;
+        st.boltX = scrW / 2;
+        st.boltSeed = 0xCAFEBABEu ^ (uint32_t)(wt * 73);
+        for(int i = 0; i < 128; ++i)
         {
             WPart& pt = st.p[i];
             pt.x = rnd() * scrW;
@@ -82,7 +99,10 @@ static void DrawSectionWeather(int Z, int S)
             else if(wt == 5) { pt.vx = -0.4f + rnd() * 0.8f; pt.vy = -1.1f - rnd() * 2.4f; pt.sz = (i % 4 == 0) ? 3.0f : 2.0f; }
             else if(wt == 6) { pt.vx = -0.4f + rnd() * 0.8f; pt.vy = -0.5f + rnd() * 1.0f; pt.sz = 2.0f + (i % 3); }
             else if(wt == 7) { pt.vx = -1.2f - rnd() * 1.5f; pt.vy = 1.1f + rnd() * 1.6f; pt.sz = 4.0f; }
-            else { pt.vx = -0.2f; pt.vy = (i < 12) ? (6.5f + rnd() * 5.0f) : 0.0f; pt.sz = (i < 12) ? (10.0f + rnd() * 12.0f) : 2.0f; if(i < 12) pt.vx = -5.5f - rnd() * 4.0f; }
+            else if(wt == 8) { pt.vx = -0.2f; pt.vy = (i < 12) ? (6.5f + rnd() * 5.0f) : 0.0f; pt.sz = (i < 12) ? (10.0f + rnd() * 12.0f) : 2.0f; if(i < 12) pt.vx = -5.5f - rnd() * 4.0f; }
+            else if(wt == 9) { pt.vx = -7.0f - rnd() * 4.5f; pt.vy = 13.0f + rnd() * 7.5f; pt.sz = 14.0f + rnd() * 16.0f; }
+            else if(wt == 10) { pt.vx = -2.5f - rnd() * 2.0f; pt.vy = 9.0f + rnd() * 4.0f; pt.sz = (i < 18) ? (130.0f + rnd() * 140.0f) : (8.0f + rnd() * 10.0f); if(i < 18) { pt.vx = -0.6f - rnd() * 0.8f; pt.vy = 0.0f; pt.y = rnd() * (scrH * 0.35f); } }
+            else { pt.vx = -8.5f - rnd() * 6.5f; pt.vy = 2.2f + rnd() * 3.0f; pt.sz = (i % 4 == 0) ? 4.0f : ((i % 2 == 0) ? 3.0f : 2.0f); }
         }
     }
 
@@ -95,16 +115,19 @@ static void DrawSectionWeather(int Z, int S)
     st.prevCamY = camY;
     if(advance) st.tick += 1.0f;
 
-    int count = (wt == 3) ? 20 : ((wt == 6) ? 44 : ((wt == 7) ? 48 : ((wt == 5) ? 68 : 92)));
+    int count = (wt == 3) ? 20 : ((wt == 6) ? 44 : ((wt == 7) ? 48 : ((wt == 5) ? 68 : ((wt == 10) ? 72 : ((wt == 9 || wt == 11) ? 128 : 92)))));
     if(wt == 1) XRender::renderRect(0, 0, scrW, scrH, XTColor(18, 42, 92, 22), true);
     else if(wt == 3) XRender::renderRect(0, 0, scrW, scrH, XTColor(210, 222, 236, 38), true);
     else if(wt == 4) XRender::renderRect(0, 0, scrW, scrH, XTColor(196, 138, 56, 38), true);
     else if(wt == 5) XRender::renderRect(0, 0, scrW, scrH, XTColor(150, 40, 12, 18), true);
+    else if(wt == 9) XRender::renderRect(0, 0, scrW, scrH, XTColor(10, 22, 54, 48), true);
+    else if(wt == 10) XRender::renderRect(0, 0, scrW, scrH, XTColor(14, 16, 40, 56), true);
+    else if(wt == 11) XRender::renderRect(0, 0, scrW, scrH, XTColor(195, 220, 245, 38), true);
 
     for(int i = 0; i < count; ++i)
     {
         WPart& pt = st.p[i];
-        float par = (wt == 3) ? (0.35f + 0.1f * pt.kind) : (0.75f + 0.12f * pt.kind);
+        float par = (wt == 3 || (wt == 10 && i < 18)) ? (0.35f + 0.1f * pt.kind) : (0.75f + 0.12f * pt.kind);
         pt.x -= (float)(dCamX * par);
         pt.y -= (float)(dCamY * par);
         if(advance)
@@ -112,16 +135,24 @@ static void DrawSectionWeather(int Z, int S)
             float sway = std::sin(st.tick * 0.045f + pt.ph);
             if(wt == 2 || wt == 5 || wt == 6) pt.x += pt.vx + sway * 0.7f;
             else if(wt == 7) pt.x += pt.vx + sway * 1.4f;
+            else if(wt == 11) pt.x += pt.vx + sway * 1.6f;
             else pt.x += pt.vx;
             if(wt == 6) pt.y += pt.vy + std::cos(st.tick * 0.035f + pt.ph) * 0.45f;
             else if(wt == 7) pt.y += pt.vy + std::abs(sway) * 0.4f;
             else pt.y += pt.vy;
         }
-        float pad = (wt == 3) ? pt.sz : 32.0f;
+        float pad = (wt == 3 || (wt == 10 && i < 18)) ? pt.sz : 32.0f;
         while(pt.x < -pad) pt.x += (scrW + pad * 2.0f);
         while(pt.x > scrW + pad) pt.x -= (scrW + pad * 2.0f);
-        while(pt.y < -pad) pt.y += (scrH + pad * 2.0f);
-        while(pt.y > scrH + pad) pt.y -= (scrH + pad * 2.0f);
+        if(wt == 10 && i < 18)
+        {
+            if(pt.y > scrH * 0.40f) pt.y = 0.0f;
+        }
+        else
+        {
+            while(pt.y < -pad) pt.y += (scrH + pad * 2.0f);
+            while(pt.y > scrH + pad) pt.y -= (scrH + pad * 2.0f);
+        }
 
         int ix = (int)pt.x, iy = (int)pt.y;
         if(wt == 1)
@@ -131,12 +162,14 @@ static void DrawSectionWeather(int Z, int S)
             for(int s = 0; s < steps; ++s)
                 XRender::renderRect(ix - s * 2, iy + s * 4, 2, 4, XTColor(178, 218, 255, a), true);
         }
-        else if(wt == 2)
+        else if(wt == 2 || wt == 11)
         {
             int sz = (int)pt.sz;
-            uint8_t a = (uint8_t)(165 + pt.kind * 20);
+            uint8_t a = (uint8_t)((wt == 11 ? 185 : 165) + pt.kind * 18);
             XRender::renderRect(ix, iy, sz, sz, XTColor(245, 250, 255, a), true);
             if(sz >= 4) XRender::renderRect(ix - 1, iy + 1, sz + 2, sz - 2, XTColor(225, 240, 255, 110), true);
+            if(wt == 11 && pt.kind == 0)
+                XRender::renderRect(ix + sz, iy, 6, 2, XTColor(220, 238, 255, 85), true);
         }
         else if(wt == 3)
         {
@@ -173,6 +206,29 @@ static void DrawSectionWeather(int Z, int S)
             XTColor col = (pt.kind == 0) ? XTColor(85, 195, 70, 220) : ((pt.kind == 1) ? XTColor(235, 165, 45, 220) : XTColor(215, 95, 45, 220));
             XRender::renderRect(ix, iy, rot ? 5 : 3, rot ? 3 : 5, col, true);
         }
+        else if(wt == 9)
+        {
+            uint8_t a = (uint8_t)(155 + pt.kind * 24);
+            int steps = (int)(pt.sz * 0.25f);
+            for(int s = 0; s < steps; ++s)
+                XRender::renderRect(ix - s * 3, iy + s * 4, 2, 5, XTColor(185, 220, 255, a), true);
+        }
+        else if(wt == 10)
+        {
+            if(i < 18)
+            {
+                int bh = 26 + pt.kind * 12;
+                uint8_t a = (uint8_t)(28 + pt.kind * 7);
+                XRender::renderRect(ix, iy, (int)pt.sz, bh, XTColor(32, 38, 64, a), true);
+            }
+            else
+            {
+                uint8_t a = (uint8_t)(100 + pt.kind * 20);
+                int steps = (int)(pt.sz * 0.25f);
+                for(int s = 0; s < steps; ++s)
+                    XRender::renderRect(ix - s, iy + s * 4, 2, 4, XTColor(168, 206, 255, a), true);
+            }
+        }
         else
         {
             if(i < 12)
@@ -188,10 +244,63 @@ static void DrawSectionWeather(int Z, int S)
             }
         }
     }
+
+    // Lightning bolts & screen flashes for Storm (9) and Thunder (10)
+    if(wt == 9 || wt == 10)
+    {
+        if(advance)
+        {
+            if(st.flash > 0) st.flash--;
+            if(st.boltTimer > 0) st.boltTimer--;
+            st.nextBolt--;
+            if(st.nextBolt <= 0)
+            {
+                st.boltSeed = st.boltSeed * 1664525u + 1013904223u;
+                int span = (wt == 10) ? 130 : 190;
+                int base = (wt == 10) ? 120 : 185;
+                st.nextBolt = base + (int)((st.boltSeed >> 8) % (uint32_t)span);
+                st.boltX = 60 + (int)((st.boltSeed >> 16) % (uint32_t)std::max(64, scrW - 120));
+                st.boltTimer = 14;
+                st.flash = 10;
+                if(zi == 0)
+                    TriggerWeatherThunder();
+            }
+        }
+
+        if(st.boltTimer > 0)
+        {
+            uint32_t bs = st.boltSeed;
+            int bx = st.boltX;
+            int segH = std::max(14, scrH / 14);
+            int maxSeg = (wt == 10) ? 11 : 9;
+            uint8_t ba = (uint8_t)std::min(255, st.boltTimer * 22);
+            for(int s = 0; s < maxSeg; ++s)
+            {
+                bs = bs * 1664525u + 1013904223u;
+                int dx = ((int)((bs >> 8) % 29u)) - 14;
+                int y0 = s * segH;
+                XRender::renderRect(bx - 3, y0, 8, segH + 2, XTColor(160, 210, 255, (uint8_t)(ba / 3)), true);
+                XRender::renderRect(bx, y0, 3, segH + 2, XTColor(245, 250, 255, ba), true);
+                if(s == 3 || s == 6)
+                {
+                    int brDir = (s == 3) ? -1 : 1;
+                    XRender::renderRect(bx + brDir * 6, y0 + 4, 2, segH * 2, XTColor(200, 230, 255, (uint8_t)(ba * 2 / 3)), true);
+                }
+                bx += dx;
+            }
+        }
+
+        if(st.flash > 0)
+        {
+            uint8_t fa = (uint8_t)std::min(155, st.flash * 16);
+            XRender::renderRect(0, 0, scrW, scrH, XTColor(235, 245, 255, fa), true);
+        }
+    }
 }
 #include "../npc.h"
 #include "../player.h"
 #include "../gfx.h"
+#include "../sound.h"
 #include "../layers.h"
 #include "../main/menu_main.h"
 #include "../main/speedrunner.h"

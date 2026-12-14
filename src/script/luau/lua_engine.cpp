@@ -3255,7 +3255,7 @@ static int l_Section_newindex(lua_State* L)
     const char* k = luaL_checkstring(L, 2);
     if(strcmp(k, "isUnderwater") == 0) UnderWater[idx] = (lua_toboolean(L, 3) != 0);
     else if(strcmp(k, "noTurnBack") == 0) NoTurnBack[idx] = (lua_toboolean(L, 3) != 0);
-    else if(strcmp(k, "weather") == 0) { int w = (int)lua_tointeger(L, 3); SectionWeather[idx] = (w >= 0 && w <= 8) ? w : 0; }
+    else if(strcmp(k, "weather") == 0) { int w = (int)lua_tointeger(L, 3); SectionWeather[idx] = (w >= 0 && w <= 11) ? w : 0; }
     return 0;
 }
 
@@ -3959,6 +3959,9 @@ WEATHER_CINDERS = 5
 WEATHER_WISPS = 6
 WEATHER_LEAVES = 7
 WEATHER_STARFALL = 8
+WEATHER_STORM = 9
+WEATHER_THUNDER = 10
+WEATHER_BLIZZARD = 11
 CHARACTER_LUIGI = 2
 CHARACTER_PEACH = 3
 CHARACTER_TOAD = 4

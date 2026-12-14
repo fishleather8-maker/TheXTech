@@ -180,7 +180,7 @@ bool OpenLevel(std::string FilePath)
                     int sec = -1, wt = 0;
                     if(std::sscanf(ws.substr(pos, eol - pos).c_str(), "%d=%d", &sec, &wt) == 2)
                     {
-                        if(sec >= 0 && sec <= maxSections && wt >= 0 && wt <= 8)
+                        if(sec >= 0 && sec <= maxSections && wt >= 0 && wt <= 11)
                             SectionWeather[sec] = wt;
                     }
                     pos = eol + 1;
@@ -471,8 +471,11 @@ bool OpenLevel_Section(void*, LevelSection& s)
                         else if(fg == "x2-wisps" || fg == "wisps") widx = 6;
                         else if(fg == "x2-leaves" || fg == "leaves" || fg == "leaf") widx = 7;
                         else if(fg == "x2-starfall" || fg == "starfall") widx = 8;
+                        else if(fg == "x2-storm" || fg == "storm") widx = 9;
+                        else if(fg == "x2-thunder" || fg == "thunder") widx = 10;
+                        else if(fg == "x2-blizzard" || fg == "blizzard") widx = 11;
                     }
-                    if(widx >= 0 && widx <= 8) SectionWeather[B] = widx;
+                    if(widx >= 0 && widx <= 11) SectionWeather[B] = widx;
                 }
             }
             catch(...) {}

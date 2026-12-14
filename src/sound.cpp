@@ -25,6 +25,7 @@
 #include "sdl_proxy/mixer.h"
 
 #include "globals.h"
+#include "game_main.h"
 #include "config.h"
 #include "global_dirs.h"
 #include "frame_timer.h"
@@ -35,6 +36,9 @@
 #include "core/msgbox.h"
 #include "main/screen_progress.h"
 
+#include <cmath>
+#include <vector>
+#include <cstring>
 #include "sound.h"
 #include "sound_thread.h"
 
@@ -459,6 +463,8 @@ void QuitMixerX()
 
     EndSfxThread();
 
+    StopWeatherSound();
+    clearCustomWeatherCache();
     UnloadExtSounds();
 
     if(g_curMusic)
@@ -1643,6 +1649,292 @@ void BlockSound()
     }
 }
 
+
+// ---- Atmospheric Weather Audio (Rain, Wind, Storm, Thunder, Blizzard) ----
+static int s_weatherLoopCh = -1;
+static int s_weatherLastType = 0;
+static int s_weatherLastVol = -1;
+static int s_thunderCooldown = 0;
+static std::string s_weatherDirKey;
+
+static Mix_Chunk* s_wChunkRain = nullptr;
+static Mix_Chunk* s_wChunkStorm = nullptr;
+static Mix_Chunk* s_wChunkWind = nullptr;
+static Mix_Chunk* s_wChunkDrizzle = nullptr;
+static Mix_Chunk* s_wChunkThunder = nullptr;
+static Mix_Chunk* s_wCustomChunk[12] = {};
+static bool s_wCustomTried[12] = {};
+static Mix_Chunk* s_wCustomThunder = nullptr;
+static bool s_wCustomThunderTried = false;
+
+static Mix_Chunk* makeProceduralWav(int sampleCount, const std::vector<int16_t>& pcm, int sampleRate = 22050)
+{
+    uint32_t dataBytes = (uint32_t)(sampleCount * 2);
+    uint32_t riffSize = 36u + dataBytes;
+    std::vector<uint8_t> wav(44 + dataBytes, 0);
+    auto put4 = [&](size_t off, uint32_t v) {
+        wav[off] = (uint8_t)(v & 0xFF);
+        wav[off + 1] = (uint8_t)((v >> 8) & 0xFF);
+        wav[off + 2] = (uint8_t)((v >> 16) & 0xFF);
+        wav[off + 3] = (uint8_t)((v >> 24) & 0xFF);
+    };
+    auto put2 = [&](size_t off, uint16_t v) {
+        wav[off] = (uint8_t)(v & 0xFF);
+        wav[off + 1] = (uint8_t)((v >> 8) & 0xFF);
+    };
+    std::memcpy(&wav[0], "RIFF", 4); put4(4, riffSize); std::memcpy(&wav[8], "WAVE", 4);
+    std::memcpy(&wav[12], "fmt ", 4); put4(16, 16); put2(20, 1); put2(22, 1);
+    put4(24, (uint32_t)sampleRate); put4(28, (uint32_t)(sampleRate * 2));
+    put2(32, 2); put2(34, 16);
+    std::memcpy(&wav[36], "data", 4); put4(40, dataBytes);
+    std::memcpy(&wav[44], pcm.data(), dataBytes);
+    SDL_RWops* rw = SDL_RWFromConstMem(wav.data(), (int)wav.size());
+    if(!rw) return nullptr;
+    return Mix_LoadWAV_RW(rw, 1);
+}
+
+static Mix_Chunk* buildWeatherLoopChunk(int kind)
+{
+    const int sr = 22050;
+    const int N = sr * 2;
+    std::vector<int16_t> pcm(N, 0);
+    uint32_t rng = 0x9E3779B9u ^ (uint32_t)(kind * 1337);
+    auto nextF = [&]() -> float {
+        rng = rng * 1664525u + 1013904223u;
+        return ((float)((rng >> 8) & 0xFFFF) / 32767.5f) - 1.0f;
+    };
+
+    float lp1 = 0.0f, lp2 = 0.0f, lp3 = 0.0f;
+    for(int i = 0; i < N; ++i)
+    {
+        float t = (float)i / (float)N;
+        float w = nextF();
+        float out = 0.0f;
+        if(kind == 1) // Soft Rain
+        {
+            lp1 = lp1 * 0.86f + w * 0.14f;
+            lp2 = lp2 * 0.55f + (w - lp1) * 0.45f;
+            float drop = ((rng & 0x3FFu) == 0u) ? w * 0.35f : 0.0f;
+            out = (lp1 * 0.55f + lp2 * 0.40f + drop) * 9000.0f;
+        }
+        else if(kind == 2) // Heavy Storm (deep rain + wind swell)
+        {
+            float gust = 0.72f + 0.28f * std::sin(t * 6.283185f);
+            lp1 = lp1 * 0.92f + w * 0.08f;
+            lp2 = lp2 * 0.70f + (w - lp1) * 0.30f;
+            out = (lp1 * 1.15f + lp2 * 0.45f) * gust * 11500.0f;
+        }
+        else if(kind == 3) // Howling Wind (Sandstorm / Blizzard)
+        {
+            float mod = 0.55f + 0.45f * std::sin(t * 6.283185f);
+            float f = 0.93f - 0.05f * mod;
+            lp1 = lp1 * f + w * (1.0f - f);
+            lp2 = lp2 * 0.96f + lp1 * 0.04f;
+            float band = lp1 - lp2 * 0.75f;
+            out = band * (0.65f + 0.45f * mod) * 16500.0f;
+        }
+        else // Distant Thunder drizzle
+        {
+            lp1 = lp1 * 0.90f + w * 0.10f;
+            out = lp1 * 6500.0f;
+        }
+        int v = (int)out;
+        if(v > 32767) v = 32767;
+        if(v < -32768) v = -32768;
+        pcm[i] = (int16_t)v;
+    }
+    // Crossfade loop ends (first/last 512 samples) for completely click-free looping
+    for(int i = 0; i < 512; ++i)
+    {
+        float k = (float)i / 512.0f;
+        int j = N - 512 + i;
+        int32_t mixed = (int32_t)(pcm[i] * k + pcm[j] * (1.0f - k));
+        pcm[i] = (int16_t)mixed;
+        pcm[j] = (int16_t)mixed;
+    }
+    return makeProceduralWav(N, pcm, sr);
+}
+
+static Mix_Chunk* buildThunderCrackChunk()
+{
+    const int sr = 22050;
+    const int N = (int)(sr * 1.85);
+    std::vector<int16_t> pcm(N, 0);
+    uint32_t rng = 0x5A17C0DEu;
+    auto nextF = [&]() -> float {
+        rng = rng * 1664525u + 1013904223u;
+        return ((float)((rng >> 8) & 0xFFFF) / 32767.5f) - 1.0f;
+    };
+    float lp = 0.0f, sub = 0.0f;
+    for(int i = 0; i < N; ++i)
+    {
+        float sec = (float)i / (float)sr;
+        float w = nextF();
+        float env = (sec < 0.02f) ? (sec / 0.02f) : std::exp(-(sec - 0.02f) * 1.85f);
+        float crack = (sec < 0.22f) ? (w * std::exp(-sec * 11.0f) * 0.85f) : 0.0f;
+        float rumbleMod = 0.72f + 0.28f * std::sin(sec * 24.0f) * std::cos(sec * 11.0f);
+        lp = lp * 0.94f + w * 0.06f;
+        sub = sub * 0.985f + lp * 0.015f;
+        float out = (crack + (lp * 1.4f + sub * 2.2f) * env * rumbleMod) * 26000.0f;
+        if(sec > 1.65f) out *= std::max(0.0f, (1.85f - sec) / 0.20f);
+        int v = (int)out;
+        if(v > 32767) v = 32767;
+        if(v < -32768) v = -32768;
+        pcm[i] = (int16_t)v;
+    }
+    return makeProceduralWav(N, pcm, sr);
+}
+
+static Mix_Chunk* tryLoadCustomWeatherAudio(const std::string& baseName)
+{
+    static const char* exts[] = {".ogg", ".wav", ".mp3"};
+    for(const char* ext : exts)
+    {
+        std::string fn = baseName + ext;
+        std::string p = g_dirCustom.resolveFileCaseExistsAbs(fn);
+        if(p.empty()) p = g_dirEpisode.resolveFileCaseExistsAbs(fn);
+        if(p.empty()) p = g_dirCustom.resolveFileCaseExistsAbs("sound/" + fn);
+        if(p.empty()) p = g_dirEpisode.resolveFileCaseExistsAbs("sound/" + fn);
+        if(p.empty())
+        {
+            std::string g1 = AppPath + "sound/" + fn;
+            if(Files::fileExists(g1)) p = g1;
+        }
+        if(!p.empty())
+        {
+            Mix_Chunk* ch = Mix_LoadWAV(p.c_str());
+            if(!ch)
+            {
+                SDL_RWops* rw = Files::open_file(p, "rb");
+                if(rw) ch = Mix_LoadWAV_RW(rw, 1);
+            }
+            if(ch) return ch;
+        }
+    }
+    return nullptr;
+}
+
+static void clearCustomWeatherCache()
+{
+    for(int i = 0; i < 12; ++i)
+    {
+        if(s_wCustomChunk[i]) { Mix_FreeChunk(s_wCustomChunk[i]); s_wCustomChunk[i] = nullptr; }
+        s_wCustomTried[i] = false;
+    }
+    if(s_wCustomThunder) { Mix_FreeChunk(s_wCustomThunder); s_wCustomThunder = nullptr; }
+    s_wCustomThunderTried = false;
+}
+
+void StopWeatherSound()
+{
+    if(s_weatherLoopCh >= 0 && g_mixerLoaded)
+        Mix_HaltChannel(s_weatherLoopCh);
+    s_weatherLoopCh = -1;
+    s_weatherLastType = 0;
+    s_weatherLastVol = -1;
+    s_thunderCooldown = 0;
+}
+
+void TriggerWeatherThunder()
+{
+    if(!g_mixerLoaded || GameMenu || GameOutro || LevelEditor || LevelSelect || GamePaused != PauseCode::None || g_config.audio_sfx_volume <= 0)
+        return;
+    if(s_thunderCooldown > 0)
+        return;
+    s_thunderCooldown = 45;
+    if(!s_wCustomThunderTried)
+    {
+        s_wCustomThunderTried = true;
+        s_wCustomThunder = tryLoadCustomWeatherAudio("weather-thunder");
+    }
+    Mix_Chunk* ch = s_wCustomThunder;
+    if(!ch)
+    {
+        if(!s_wChunkThunder) s_wChunkThunder = buildThunderCrackChunk();
+        ch = s_wChunkThunder;
+    }
+    if(ch)
+    {
+        int vol = std::max(0, std::min(128, 96 * (int)g_config.audio_sfx_volume / 100));
+        Mix_PlayChannelVol(-1, ch, 0, vol);
+    }
+}
+
+static void updateWeatherSoundTick()
+{
+    bool canPlay = g_mixerLoaded && GameIsActive && !GameMenu && !GameOutro && !LevelEditor && !LevelSelect
+                   && GamePaused == PauseCode::None && g_config.audio_sfx_volume > 0 && numPlayers >= 1;
+    if(!canPlay)
+    {
+        if(s_weatherLoopCh >= 0 || s_weatherLastType != 0)
+            StopWeatherSound();
+        return;
+    }
+    if(s_thunderCooldown > 0)
+        s_thunderCooldown--;
+
+    std::string dirKey = g_dirCustom.getCurDir() + "|" + g_dirEpisode.getCurDir();
+    if(dirKey != s_weatherDirKey)
+    {
+        StopWeatherSound();
+        clearCustomWeatherCache();
+        s_weatherDirKey = dirKey;
+    }
+
+    int sec = (int)Player[1].Section;
+    int wt = (sec >= 0 && sec <= maxSections) ? SectionWeather[sec] : 0;
+    if(wt <= 0 || wt > 11)
+    {
+        if(s_weatherLoopCh >= 0 || s_weatherLastType != 0)
+            StopWeatherSound();
+        return;
+    }
+
+    static const char* kWeatherFileNames[12] = {
+        "", "weather-rain", "weather-snow", "weather-fog", "weather-sandstorm",
+        "weather-cinders", "weather-wisps", "weather-leaves", "weather-starfall",
+        "weather-storm", "weather-thunder-loop", "weather-blizzard"
+    };
+    if(!s_wCustomTried[wt])
+    {
+        s_wCustomTried[wt] = true;
+        s_wCustomChunk[wt] = tryLoadCustomWeatherAudio(kWeatherFileNames[wt]);
+        if(!s_wCustomChunk[wt] && (wt == 4 || wt == 11))
+            s_wCustomChunk[wt] = tryLoadCustomWeatherAudio("weather-wind");
+    }
+
+    Mix_Chunk* chunk = s_wCustomChunk[wt];
+    int baseVol = 45;
+    if(!chunk)
+    {
+        if(wt == 1)      { if(!s_wChunkRain) s_wChunkRain = buildWeatherLoopChunk(1); chunk = s_wChunkRain; baseVol = 44; }
+        else if(wt == 9) { if(!s_wChunkStorm) s_wChunkStorm = buildWeatherLoopChunk(2); chunk = s_wChunkStorm; baseVol = 58; }
+        else if(wt == 4 || wt == 11) { if(!s_wChunkWind) s_wChunkWind = buildWeatherLoopChunk(3); chunk = s_wChunkWind; baseVol = 48; }
+        else if(wt == 10){ if(!s_wChunkDrizzle) s_wChunkDrizzle = buildWeatherLoopChunk(4); chunk = s_wChunkDrizzle; baseVol = 36; }
+    }
+    if(!chunk)
+    {
+        if(s_weatherLoopCh >= 0 || s_weatherLastType != 0)
+            StopWeatherSound();
+        return;
+    }
+
+    int targetVol = std::max(0, std::min(128, baseVol * (int)g_config.audio_sfx_volume / 100));
+    if(wt != s_weatherLastType || s_weatherLoopCh < 0)
+    {
+        if(s_weatherLoopCh >= 0)
+            Mix_HaltChannel(s_weatherLoopCh);
+        s_weatherLoopCh = Mix_PlayChannelVol(-1, chunk, -1, targetVol);
+        s_weatherLastType = wt;
+        s_weatherLastVol = targetVol;
+    }
+    else if(targetVol != s_weatherLastVol)
+    {
+        Mix_Volume(s_weatherLoopCh, targetVol);
+        s_weatherLastVol = targetVol;
+    }
+}
+
 void UpdateSound()
 {
     if(!g_mixerLoaded)
@@ -1653,6 +1945,7 @@ void UpdateSound()
         if(SoundPause[A] > 0)
             SoundPause[A] -= 1;
     }
+    updateWeatherSoundTick();
 }
 
 void LoadCustomSound()
@@ -1777,6 +2070,7 @@ void UnloadExtSounds()
 
     extSfx.clear();
     extSfxPlaying.clear();
+    s_weatherLoopCh = -1; s_weatherLastType = 0; s_weatherLastVol = -1; s_thunderCooldown = 0;
 
     SDL_AtomicSet(&extSfxBusy, 0);
 }
