@@ -30,6 +30,24 @@
 
 void SaveWorld(const std::string& FilePath, int format, int version)   // Saves the world!
 {
+    std::string targetPath = FilePath;
+    if(targetPath.empty())
+        targetPath = !FullFileName.empty() ? FullFileName : (!FileNameFull.empty() ? FileNameFull : (FileNamePath + FileName));
+    if(targetPath.empty())
+    {
+        pLogWarning("Cannot save world: target path is empty!");
+        PlaySound(SFX_Smash);
+        return;
+    }
+
+    int targetFormat = format;
+    if(targetPath.size() >= 5 && targetPath.substr(targetPath.size() - 5) == ".wldx")
+        targetFormat = FileFormats::WLD_PGEX;
+    else if(targetPath.size() >= 4 && targetPath.substr(targetPath.size() - 4) == ".wld")
+        targetFormat = FileFormats::WLD_SMBX64;
+    else if(targetFormat != FileFormats::WLD_PGEX && targetFormat != FileFormats::WLD_SMBX64)
+        targetFormat = FileFormats::WLD_SMBX64;
+
     WorldData out;
     WorldTerrainTile terra;
     WorldScenery scene;
@@ -159,7 +177,7 @@ void SaveWorld(const std::string& FilePath, int format, int version)   // Saves 
         out.arearects.push_back(area);
     }
 
-    if(!FileFormats::SaveWorldFile(out, FilePath, (FileFormats::WorldFileFormat)format, version))
+    if(!FileFormats::SaveWorldFile(out, targetPath, (FileFormats::WorldFileFormat)targetFormat, version))
     {
         pLogWarning("Error while saving the level file: %s", out.meta.ERROR_info.c_str());
         PlaySound(SFX_Smash);
@@ -167,7 +185,7 @@ void SaveWorld(const std::string& FilePath, int format, int version)   // Saves 
     }
 
     {
-        std::string metaPath = FilePath + ".smb3meta";
+        std::string metaPath = targetPath + ".smb3meta";
         std::string meta;
         if(g_anchorAirshipType > 0)
             meta += "ANCHOR_GFX=" + std::to_string(g_anchorAirshipType) + "\n";
@@ -193,5 +211,7 @@ void SaveWorld(const std::string& FilePath, int format, int version)   // Saves 
 
     AppPathManager::syncFs();
 
+    FullFileName = targetPath;
+    FileNameFull = targetPath;
     PlaySound(SFX_GotItem);
 }

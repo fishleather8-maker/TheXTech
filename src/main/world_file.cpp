@@ -104,6 +104,8 @@ bool OpenWorld(std::string FilePath)
     FileNameWorld = FileName;
     FileNamePathWorld = FileNamePath;
     FileFormatWorld = FileFormat;
+    FileNameFull = FilePath;
+    FullFileName = FilePath;
 
     FontManager::loadCustomFonts();
 

@@ -4861,7 +4861,11 @@ void EditorScreen::UpdateFileScreen(CallMode mode)
     if(UpdateButton(mode, 10 + 4, 240 + 4, GFX.EIcons, false, 0, 32*Icon::save, 32, 32))
     {
         if(WorldEditor)
+        {
+            if(FullFileName.empty())
+                FullFileName = !FileNameFull.empty() ? FileNameFull : (FileNamePath + FileName);
             SaveWorld(FullFileName, FileFormat);
+        }
         else
             SaveLevel(FullFileName, FileFormat);
     }
@@ -4877,6 +4881,7 @@ void EditorScreen::UpdateFileScreen(CallMode mode)
                 StartFileBrowser(&FullFileName, "", FileNamePath, {".wldx"}, BROWSER_MODE_SAVE, BROWSER_CALLBACK_SAVE_WORLD);
 
         }
+        else
         {
             if(FileFormat == 1 || FileFormat == 2)
                 StartFileBrowser(&FullFileName, "", FileNamePath, {".lvl"}, BROWSER_MODE_SAVE, BROWSER_CALLBACK_SAVE_LEVEL);
