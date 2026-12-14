@@ -424,12 +424,13 @@ void WorldLoop()
                 TinyLocation_t probe = hLoc;
                 probe.X += dx[d];
                 probe.Y += dy[d];
-                for(auto* p : treeWorldPathQuery(probe, SORTMODE_ID))
+                for(auto p : treeWorldPathQuery(probe, SORTMODE_ID))
                 {
-                    if(!p->Active && CheckCollision(probe, p->FullLocation()))
+                    WorldPath_t& path = *p;
+                    if(!path.Active && CheckCollision(probe, path.FullLocation()))
                     {
                         PlaySound(SFX_BlockSmashed);
-                        PathPath(*p, false);
+                        PathPath(path, false);
                         hitAny = true;
                         break;
                     }
@@ -442,10 +443,11 @@ void WorldLoop()
                         if(!lvl.Active && CheckCollision(probe, lvl.Location))
                         {
                             PlaySound(SFX_BlockSmashed);
-                            for(auto* sc2 : treeWorldSceneQuery(probe, SORTMODE_ID))
+                            for(auto sc2 : treeWorldSceneQuery(probe, SORTMODE_ID))
                             {
-                                if(sc2->Active && CheckCollision(probe, sc2->FullLocation()))
-                                    sc2->Active = false;
+                                Scene_t& scene = *sc2;
+                                if(scene.Active && CheckCollision(probe, scene.FullLocation()))
+                                    scene.Active = false;
                             }
                             lvl.Active = true;
                             PlaySound(SFX_NewPath);
