@@ -172,6 +172,12 @@ static bool s_worldInvPrevStart = false;
 static bool s_pendingStarman = false;
 static std::unique_ptr<StdPicture> s_titleBoxPic;
 static bool s_titleBoxTried = false;
+static bool s_worldCloudActive = false;
+static bool s_pendingWorldHammer = false;
+static int s_pendingHammerInvIdx = -1;
+static std::string s_pendingAnchorLevelPath;
+static std::unique_ptr<StdPicture> s_cloudPic;
+static bool s_cloudTried = false;
 int s_lastWatchState[MAX_PLR_SLOTS] = {};
 int s_lastWatchHeld[MAX_PLR_SLOTS] = {};
 std::string s_lastWatchCp[MAX_PLR_SLOTS];
@@ -2350,7 +2356,7 @@ static int l_NPC_config(lua_State* L)
     getBool("nohurt", [&](bool v){ t.WontHurt = v; });
     getBool("isbonus", [&](bool v){ t.IsABonus = v; if(v) t.WontHurt = true; });
     getBool("powerup", [&](bool v){ cb.powerup = v; if(v) { t.IsABonus = true; t.WontHurt = true; } });
-    getBool("isinteractable", [&](bool v){ cb.isInteractable = v; if(v) { t.WontHurt = true; if(id == 864) t.IsABonus = true; } });
+    getBool("isinteractable", [&](bool v){ cb.isInteractable = v; if(v) { t.WontHurt = true; if(id == 864 || id == 959 || id == 960 || id == 961) t.IsABonus = true; } });
     getBool("dontmove", [&](bool v){ cb.dontMove = v; });
     getBool("iswalker", [&](bool v){ cb.isWalker = v; });
     getBool("isstationary", [&](bool v){ if(v) { t.Speedvar = dToNumf(0.0); cb.isWalker = false; } });
@@ -3522,7 +3528,7 @@ static int l_require(lua_State* L)
                          modName == "npcs/AI/starman" ||
                          modName == "npcs/ai/starcoin" || modName == "npcs/AI/starcoin" ||
                          modName == "playerManager" || modName == "npcs/AI/goalTape" ||
-                         modName == "blocks/ai/clearpipe" || modName == "blocks/AI/clearpipe" || modName == "npcs/AI/clearpipeNPC" || modName == "npcs/ai/clearpipeNPC" || modName == "characters/klonoa");
+                         modName == "blocks/ai/clearpipe" || modName == "blocks/AI/clearpipe" || modName == "npcs/AI/clearpipeNPC" || modName == "npcs/ai/clearpipeNPC" || modName == "characters/klonoa" || modName == "smb3map" || modName == "AI/mapitem");
 
     lua_getfield(L, LUA_REGISTRYINDEX, "_XTechLoaded");
     if(lua_isnil(L, -1))
@@ -4366,7 +4372,7 @@ local _npcBoolKeys = {
     ignorethrownnpcs=true, linkshieldable=true, noshieldfireeffect=true, foreground=true
 }
 local _vanillaCoins = {[10]=true,[33]=true,[88]=true,[103]=true,[138]=true,[152]=true,[251]=true,[252]=true,[253]=true,[258]=true,[274]=true}
-local _vanillaPowerups = {[9]=true,[14]=true,[34]=true,[169]=true,[170]=true,[182]=true,[183]=true,[184]=true,[185]=true,[249]=true,[250]=true,[264]=true,[273]=true,[277]=true}
+local _vanillaPowerups = {[9]=true,[14]=true,[34]=true,[169]=true,[170]=true,[182]=true,[183]=true,[184]=true,[185]=true,[249]=true,[250]=true,[264]=true,[273]=true,[277]=true,[293]=true,[302]=true,[303]=true,[304]=true,[305]=true,[307]=true,[959]=true,[960]=true,[961]=true}
 local function _newNpcCfg(id)
     local isChuckNpc = ((id >= 311 and id <= 335) or id == 774)
     local defSpd = (isChuckNpc or id == 846 or id == 322 or id == 323) and 1 or (id == 764 and 8 or 1)
@@ -5770,6 +5776,8 @@ local mods = {
     ["blocks/AI/clearpipe"] = { registerNPC = function(id) if NPC.config[id] then NPC.config[id].useclearpipe = true end end, unregisterNPC = function(id) if NPC.config[id] then NPC.config[id].useclearpipe = false end end, registerPipe = function() end },
     ["npcs/AI/clearpipeNPC"] = { onTickFunctions = {}, onDrawFunctions = {} },
     ["characters/klonoa"] = { UngrabableNPCs = {} },
+    ["smb3map"] = { anchorActivate = function() end, players = {}, direction = {UP=1,DOWN=2,LEFT=3,RIGHT=4}, levelFilename = "", playerspace = 4 },
+    ["AI/mapitem"] = { register = function() end },
     ["npcs/ai/clearpipeNPC"] = { onTickFunctions = {}, onDrawFunctions = {} },
     ["npcs/AI/starman"] = { ignore = {} },
     ["npcs/ai/starcoin"] = { collect = function() end },
@@ -6030,6 +6038,8 @@ static void writeCpFile(const std::string& worldFilePath, int saveSlot)
         }
         data += "\n";
     }
+    if(s_worldCloudActive)
+        data += "CLOUD:1\n";
     FILE* fp = Files::utf8_fopen(path.c_str(), "wb");
     if(!fp) return;
     std::fwrite(data.data(), 1, data.size(), fp);
@@ -6176,6 +6186,11 @@ void onWorldLoad()
 {
     s_titleBoxPic.reset();
     s_titleBoxTried = false;
+    s_cloudPic.reset();
+    s_cloudTried = false;
+    s_pendingWorldHammer = false;
+    s_pendingHammerInvIdx = -1;
+    s_pendingAnchorLevelPath.clear();
     s_worldInvOpen = false;
     s_worldInvPrevDrop = true;
     s_worldInvPrevAltRun = true;
@@ -7291,7 +7306,7 @@ void onLoadGame(const std::string& worldFilePath, int saveSlot)
 {
     for(int c = 1; c <= 5; ++c) { s_charCustomPowerup[c].clear(); s_charCustomItemId[c] = 0; s_charState[c] = (int)SavedChar[c].State; s_charHeldBonus[c] = (int)SavedChar[c].HeldBonus; }
     for(int i = 0; i < MAX_PLR_SLOTS; ++i) { s_sessionPowerup[i].clear(); s_sessionItemId[i] = 0; }
-    s_smb3Inventory.clear(); s_worldInvOpen = false; s_worldInvCursor = 0; s_worldInvScroll = 0; s_pendingStarman = false;
+    s_smb3Inventory.clear(); s_worldInvOpen = false; s_worldInvCursor = 0; s_worldInvScroll = 0; s_pendingStarman = false; s_worldCloudActive = false; s_pendingWorldHammer = false; s_pendingHammerInvIdx = -1; s_pendingAnchorLevelPath.clear();
 
     std::string path = getCpSavePathForWorld(worldFilePath, saveSlot);
     if(path.empty()) return;
@@ -7366,6 +7381,10 @@ void onLoadGame(const std::string& worldFilePath, int saveSlot)
                 sp = cm + 1;
             }
         }
+        else if(lines[li] == "CLOUD:1")
+        {
+            s_worldCloudActive = true;
+        }
     }
 
     for(int i = 1; i <= numPlayers && i < MAX_PLR_SLOTS; ++i)
@@ -7400,7 +7419,7 @@ void onLoadGame(const std::string& worldFilePath, int saveSlot)
 void onClearGame()
 {
     for(int c = 1; c <= 5; ++c) { s_charCustomPowerup[c].clear(); s_charCustomItemId[c] = 0; s_charState[c] = 1; s_charHeldBonus[c] = 0; }
-    s_smb3Inventory.clear(); s_worldInvOpen = false; s_worldInvCursor = 0; s_worldInvScroll = 0; s_pendingStarman = false;
+    s_smb3Inventory.clear(); s_worldInvOpen = false; s_worldInvCursor = 0; s_worldInvScroll = 0; s_pendingStarman = false; s_worldCloudActive = false; s_pendingWorldHammer = false; s_pendingHammerInvIdx = -1; s_pendingAnchorLevelPath.clear();
     for(int i = 0; i < MAX_PLR_SLOTS; ++i)
     {
         s_sessionPowerup[i].clear();
@@ -7550,6 +7569,64 @@ static void equipSmb3InventoryItem(int idx)
 {
     if(idx < 0 || idx >= (int)s_smb3Inventory.size() || numPlayers < 1) return;
     int npcId = s_smb3Inventory[idx];
+
+    // SMB3 Map Cloud (959): toggle floating cloud on World Map to skip 1 locked level
+    if(npcId == 959)
+    {
+        if(s_worldCloudActive)
+        {
+            PlaySound(SFX_BlockHit);
+            return;
+        }
+        s_smb3Inventory.erase(s_smb3Inventory.begin() + idx);
+        if(s_worldInvCursor >= (int)s_smb3Inventory.size() && s_worldInvCursor > 0) s_worldInvCursor--;
+        if(s_worldInvScroll > s_worldInvCursor) s_worldInvScroll = s_worldInvCursor;
+        s_worldCloudActive = true;
+        s_worldInvOpen = false;
+        PlaySound(SFX_Transform);
+        saveCustomPowerupsToDisk();
+        return;
+    }
+
+    // SMB3 Map Hammer (961): handled in world_loop against adjacent rocks/locked paths; kept if nothing nearby
+    if(npcId == 961)
+    {
+        s_pendingWorldHammer = true;
+        s_pendingHammerInvIdx = idx;
+        s_worldInvOpen = false;
+        return;
+    }
+
+    // SMB3 Map Anchor (960): warp directly into bonus Toad House level (anchor.lvlx / anchor.lvl)
+    if(npcId == 960)
+    {
+        static const char* anchorNames[] = {"anchor.lvlx", "anchor.lvl", "toadhouse_anchor.lvlx", "toadhouse_anchor.lvl"};
+        std::string foundPath;
+        for(const char* fn : anchorNames)
+        {
+            if(!g_dirEpisode.getCurDir().empty())
+                foundPath = g_dirEpisode.resolveFileCaseExistsAbs(fn);
+            if(foundPath.empty())
+                foundPath = resolveFileAny(fn, false);
+            if(!foundPath.empty())
+                break;
+        }
+        if(foundPath.empty())
+        {
+            PlaySound(SFX_BlockHit);
+            s_statusMsg = "Put anchor.lvlx in episode folder!";
+            s_statusTimer = 180;
+            return;
+        }
+        s_smb3Inventory.erase(s_smb3Inventory.begin() + idx);
+        if(s_worldInvCursor >= (int)s_smb3Inventory.size() && s_worldInvCursor > 0) s_worldInvCursor--;
+        if(s_worldInvScroll > s_worldInvCursor) s_worldInvScroll = s_worldInvCursor;
+        s_pendingAnchorLevelPath = foundPath;
+        s_worldInvOpen = false;
+        saveCustomPowerupsToDisk();
+        return;
+    }
+
     s_smb3Inventory.erase(s_smb3Inventory.begin() + idx);
     if(s_worldInvCursor >= (int)s_smb3Inventory.size() && s_worldInvCursor > 0)
         s_worldInvCursor--;
@@ -7762,8 +7839,10 @@ void handleWorldInventoryInput()
         {
             if(!s_smb3Inventory.empty() && s_worldInvCursor >= 0 && s_worldInvCursor < (int)s_smb3Inventory.size())
             {
+                int prevCount = (int)s_smb3Inventory.size();
                 equipSmb3InventoryItem(s_worldInvCursor);
-                s_worldInvOpen = false;
+                if((int)s_smb3Inventory.size() != prevCount)
+                    s_worldInvOpen = false;
             }
         }
     }
@@ -7878,6 +7957,81 @@ void drawWorldInventory(int screenLeft, int screenTop, int screenW)
             XRender::renderRect(cx, cy, 2, ch, yc, true);
             XRender::renderRect(cx + cw - 2, cy, 2, ch, yc, true);
         }
+    }
+}
+
+bool isWorldCloudActive()
+{
+    return s_worldCloudActive;
+}
+
+void consumeWorldCloud()
+{
+    if(s_worldCloudActive)
+    {
+        s_worldCloudActive = false;
+        saveCustomPowerupsToDisk();
+    }
+}
+
+bool takePendingWorldHammer()
+{
+    if(!s_pendingWorldHammer) return false;
+    s_pendingWorldHammer = false;
+    return true;
+}
+
+void finishWorldHammer(bool used)
+{
+    if(used && s_pendingHammerInvIdx >= 0 && s_pendingHammerInvIdx < (int)s_smb3Inventory.size() && s_smb3Inventory[s_pendingHammerInvIdx] == 961)
+    {
+        s_smb3Inventory.erase(s_smb3Inventory.begin() + s_pendingHammerInvIdx);
+        if(s_worldInvCursor >= (int)s_smb3Inventory.size() && s_worldInvCursor > 0) s_worldInvCursor--;
+        if(s_worldInvScroll > s_worldInvCursor) s_worldInvScroll = s_worldInvCursor;
+        saveCustomPowerupsToDisk();
+    }
+    else if(!used)
+    {
+        PlaySound(SFX_BlockHit);
+    }
+    s_pendingHammerInvIdx = -1;
+}
+
+bool takePendingAnchorLevel(std::string& outPath)
+{
+    if(s_pendingAnchorLevelPath.empty()) return false;
+    outPath = s_pendingAnchorLevelPath;
+    s_pendingAnchorLevelPath.clear();
+    return true;
+}
+
+void drawWorldCloud(int drawX, int drawY, int wpH)
+{
+    if(!s_worldCloudActive) return;
+    if(!s_cloudTried)
+    {
+        s_cloudTried = true;
+        std::string cp = resolveFileAny("smb3map/cloud.png", true);
+        if(cp.empty()) cp = resolveFileAny("cloud.png", true);
+        if(cp.empty()) cp = resolveFileAny("graphics/smb3map/cloud.png", true);
+        if(!cp.empty())
+        {
+            s_cloudPic = std::make_unique<StdPicture>();
+            XRender::lazyLoadPicture(*s_cloudPic, cp);
+        }
+    }
+    int cx = drawX;
+    int cy = drawY + wpH - 26;
+    if(s_cloudPic && s_cloudPic->inited)
+    {
+        int fw = std::min(32, s_cloudPic->w);
+        int fh = (s_cloudPic->h >= 64) ? 32 : s_cloudPic->h;
+        int fy = (s_cloudPic->h >= 64 && ((CommonFrame / 12) & 1)) ? fh : 0;
+        XRender::renderTextureBasic(cx, cy, fw, fh, *s_cloudPic, 0, fy);
+    }
+    else
+    {
+        XRender::renderRect(cx - 2, cy + 12, 36, 14, XTColor(245, 250, 255, 220), true);
     }
 }
 

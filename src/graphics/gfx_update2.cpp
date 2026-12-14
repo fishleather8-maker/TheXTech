@@ -471,6 +471,12 @@ void UpdateGraphics2(bool skipRepaint)
                               camY + s_round2int(WorldPlayer[1].Location.Y + WorldPlayer[1].Location.Height) - 10 - WPHeight,
                               (int)WorldPlayer[1].Location.Width, WPHeight,
                               GFXPlayerBMP[WorldPlayer[1].Type], 0, WPHeight * WorldPlayer[1].Frame);
+#ifdef THEXTECH_ENABLE_LUAU
+        if(LuaEngine::isWorldCloudActive())
+            LuaEngine::drawWorldCloud(camX + s_round2int(WorldPlayer[1].Location.X),
+                                      camY + s_round2int(WorldPlayer[1].Location.Y + WorldPlayer[1].Location.Height) - 10 - WPHeight,
+                                      WPHeight);
+#endif
 
         if(WorldPlayer[1].LevelIndex)
         {

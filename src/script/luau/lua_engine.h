@@ -49,6 +49,12 @@ namespace LuaEngine
     bool isWorldInventoryOpen();
     void handleWorldInventoryInput();
     void drawWorldInventory(int screenLeft, int screenTop, int screenW);
+    bool isWorldCloudActive();
+    void consumeWorldCloud();
+    bool takePendingWorldHammer();
+    void finishWorldHammer(bool used);
+    bool takePendingAnchorLevel(std::string& outPath);
+    void drawWorldCloud(int drawX, int drawY, int wpH);
 }
 
 #endif

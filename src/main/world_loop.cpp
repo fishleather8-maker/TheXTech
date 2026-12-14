@@ -27,6 +27,9 @@
 #include "../globals.h"
 #ifdef THEXTECH_ENABLE_LUAU
 #include "../script/luau/lua_engine.h"
+static inline bool s_wldCanWalk(bool active) { return active || LuaEngine::isWorldCloudActive(); }
+#else
+static inline bool s_wldCanWalk(bool active) { return active; }
 #endif
 #include "../frame_timer.h"
 #include "../game_main.h"
@@ -409,6 +412,85 @@ void WorldLoop()
         }
 #ifdef THEXTECH_ENABLE_LUAU
         LuaEngine::handleWorldInventoryInput();
+        if(LuaEngine::takePendingWorldHammer())
+        {
+            TinyLocation_t hLoc = WorldPlayer[1].Location;
+            hLoc.X += 4; hLoc.Y += 4; hLoc.Width -= 8; hLoc.Height -= 8;
+            bool hitAny = false;
+            const int dx[4] = {0, -32, 0, 32};
+            const int dy[4] = {-32, 0, 32, 0};
+            for(int d = 0; d < 4 && !hitAny; ++d)
+            {
+                TinyLocation_t probe = hLoc;
+                probe.X += dx[d];
+                probe.Y += dy[d];
+                for(auto* p : treeWorldPathQuery(probe, SORTMODE_ID))
+                {
+                    if(!p->Active && CheckCollision(probe, p->FullLocation()))
+                    {
+                        PlaySound(SFX_BlockSmashed);
+                        PathPath(*p, false);
+                        hitAny = true;
+                        break;
+                    }
+                }
+                if(!hitAny)
+                {
+                    for(auto t : treeWorldLevelQuery(probe, SORTMODE_ID))
+                    {
+                        WorldLevel_t& lvl = *t;
+                        if(!lvl.Active && CheckCollision(probe, lvl.Location))
+                        {
+                            PlaySound(SFX_BlockSmashed);
+                            for(auto* sc2 : treeWorldSceneQuery(probe, SORTMODE_ID))
+                            {
+                                if(sc2->Active && CheckCollision(probe, sc2->FullLocation()))
+                                    sc2->Active = false;
+                            }
+                            lvl.Active = true;
+                            PlaySound(SFX_NewPath);
+                            hitAny = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            LuaEngine::finishWorldHammer(hitAny);
+            if(hitAny) SaveGame();
+        }
+        {
+            std::string anchorPath;
+            if(LuaEngine::takePendingAnchorLevel(anchorPath))
+            {
+                if(SwapCharAllowed())
+                    ConnectScreen::SaveChars();
+                StartWarp = 0;
+                StopMusic();
+                PlaySound(SFX_LevelSelect);
+                int GameThingTicks = 1000;
+                if(g_config.EnableInterLevelFade)
+                {
+                    g_worldScreenFader.setupFader(2, 0, 65, ScreenFader::S_RECT, true,
+                                                  getWorldPlayerCenterX(), getWorldPlayerCenterY(), l_screen->vScreen_refs[0]);
+                    worldWaitForFade();
+                }
+                else
+                    GameThingTicks += (33 * 156 / 10);
+                SoundPause[SFX_Slide] = 200;
+                curWorldLevel = 0;
+                LevelSelect = false;
+                delayedMusicReset();
+                ClearLevel();
+                if(!OpenLevel(anchorPath))
+                {
+                    delayedMusicStart();
+                    ReportLoadFailure("anchor.lvlx");
+                    ErrorQuit = true;
+                }
+                GameThing(GameThingTicks, 3);
+                return;
+            }
+        }
 #endif
 
         for(int i = 1; i <= numPlayers; i++)
@@ -469,7 +551,7 @@ resume_from_pause:
             for(auto t : treeWorldPathQuery(tempLocation, SORTMODE_ID))
             {
                 WorldPath_t &path = *t;
-                if(CheckCollision(tempLocation, path.FullLocation()) && path.Active)
+                if(CheckCollision(tempLocation, path.FullLocation()) && s_wldCanWalk(path.Active))
                 {
                     WorldPlayer[1].Move = 1;
                     break;
@@ -482,7 +564,7 @@ resume_from_pause:
                 WorldLevel_t &lvl = *t;
                 if(WorldPlayer[1].Move == 0)
                 {
-                    if(CheckCollision(tempLocation, lvl.Location) && lvl.Active)
+                    if(CheckCollision(tempLocation, lvl.Location) && s_wldCanWalk(lvl.Active))
                     {
                         WorldPlayer[1].Move = 1;
                         break;
@@ -508,7 +590,7 @@ resume_from_pause:
             for(auto t : treeWorldPathQuery(tempLocation, SORTMODE_ID))
             {
                 WorldPath_t &path = *t;
-                if(CheckCollision(tempLocation, path.FullLocation()) && path.Active)
+                if(CheckCollision(tempLocation, path.FullLocation()) && s_wldCanWalk(path.Active))
                 {
                     WorldPlayer[1].Move = 2;
                     break;
@@ -521,7 +603,7 @@ resume_from_pause:
                 WorldLevel_t &lvl = *t;
                 if(WorldPlayer[1].Move == 0)
                 {
-                    if(CheckCollision(tempLocation, lvl.Location) && lvl.Active)
+                    if(CheckCollision(tempLocation, lvl.Location) && s_wldCanWalk(lvl.Active))
                     {
                         WorldPlayer[1].Move = 2;
                         break;
@@ -546,7 +628,7 @@ resume_from_pause:
             for(auto t : treeWorldPathQuery(tempLocation, SORTMODE_ID))
             {
                 WorldPath_t &path = *t;
-                if(CheckCollision(tempLocation, path.FullLocation()) && path.Active)
+                if(CheckCollision(tempLocation, path.FullLocation()) && s_wldCanWalk(path.Active))
                 {
                     WorldPlayer[1].Move = 3;
                     break;
@@ -559,7 +641,7 @@ resume_from_pause:
                 WorldLevel_t &lvl = *t;
                 if(WorldPlayer[1].Move == 0)
                 {
-                    if(CheckCollision(tempLocation, lvl.Location) && lvl.Active)
+                    if(CheckCollision(tempLocation, lvl.Location) && s_wldCanWalk(lvl.Active))
                     {
                         WorldPlayer[1].Move = 3;
                         break;
@@ -584,7 +666,7 @@ resume_from_pause:
             for(auto t : treeWorldPathQuery(tempLocation, SORTMODE_ID))
             {
                 WorldPath_t &path = *t;
-                if(CheckCollision(tempLocation, path.FullLocation()) && path.Active)
+                if(CheckCollision(tempLocation, path.FullLocation()) && s_wldCanWalk(path.Active))
                 {
                     WorldPlayer[1].Move = 4;
                     break;
@@ -597,7 +679,7 @@ resume_from_pause:
                 WorldLevel_t &lvl = *t;
                 if(WorldPlayer[1].Move == 0)
                 {
-                    if(CheckCollision(tempLocation, lvl.Location) && lvl.Active)
+                    if(CheckCollision(tempLocation, lvl.Location) && s_wldCanWalk(lvl.Active))
                     {
                         WorldPlayer[1].Move = 4;
                         break;
@@ -690,6 +772,12 @@ resume_from_pause:
                                 ReportLoadFailure(lvl.FileName);
                                 ErrorQuit = true;
                             }
+#ifdef THEXTECH_ENABLE_LUAU
+                            else
+                            {
+                                LuaEngine::consumeWorldCloud();
+                            }
+#endif
 
                             GameThing(GameThingTicks, 3);
 
@@ -1028,7 +1116,7 @@ void PlayerPath(WorldPlayer_t &p)
     for(auto t : treeWorldLevelQuery(tempLocation, false))
     {
         WorldLevel_t& lvl = *t;
-        if(CheckCollision(tempLocation, lvl.Location) && lvl.Active)
+        if(CheckCollision(tempLocation, lvl.Location) && s_wldCanWalk(lvl.Active))
         {
             p.Move = 0;
             return;
@@ -1064,7 +1152,7 @@ void PlayerPath(WorldPlayer_t &p)
         for(auto t : treeWorldPathQuery(tempLocation, false))
         {
             WorldPath_t& path = *t;
-            if(CheckCollision(tempLocation, path.FullLocation()) && path.Active)
+            if(CheckCollision(tempLocation, path.FullLocation()) && s_wldCanWalk(path.Active))
             {
                 p.Move = B;
                 n_moves ++;
@@ -1078,7 +1166,7 @@ void PlayerPath(WorldPlayer_t &p)
         for(auto t : treeWorldLevelQuery(tempLocation, false))
         {
             WorldLevel_t& lvl = *t;
-            if(CheckCollision(tempLocation, lvl.Location) && lvl.Active)
+            if(CheckCollision(tempLocation, lvl.Location) && s_wldCanWalk(lvl.Active))
             {
                 p.Move = B;
                 n_moves ++;
