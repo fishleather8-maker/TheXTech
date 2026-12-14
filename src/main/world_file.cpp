@@ -534,7 +534,7 @@ bool OpenWorld_Post(const WorldLoad& load)
     for(int A = 1; A <= numScenes; A++)
         treeWorldSceneAdd(A);
     {
-        Files::Data md = Files::load_file(FilePath + ".smb3meta");
+        Files::Data md = Files::load_file(FileNameFull + ".smb3meta");
         if(!md.empty())
         {
             std::string txt(md.c_str(), md.size());
