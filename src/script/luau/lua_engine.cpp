@@ -169,6 +169,7 @@ static bool s_worldInvPrevRight = false;
 static bool s_worldInvPrevJump = false;
 static bool s_worldInvPrevAltJump = false;
 static bool s_worldInvPrevStart = false;
+static bool s_worldInvBlockEnter = false;
 static bool s_pendingStarman = false;
 static std::unique_ptr<StdPicture> s_titleBoxPic;
 static bool s_titleBoxTried = false;
@@ -6199,6 +6200,7 @@ void onWorldLoad()
     s_worldInvPrevJump = true;
     s_worldInvPrevAltJump = true;
     s_worldInvPrevStart = true;
+    s_worldInvBlockEnter = false;
     unload();
     if(GameMenu || LevelEditor)
         return;
@@ -7803,6 +7805,7 @@ void handleWorldInventoryInput()
     bool curAltJump = Player[1].Controls.AltJump;
     bool curStart = Player[1].Controls.Start;
 
+    bool wasOpen = s_worldInvOpen;
     if((curDrop && !s_worldInvPrevDrop) || (curAltRun && !s_worldInvPrevAltRun))
     {
         s_worldInvOpen = !s_worldInvOpen;
@@ -7855,6 +7858,9 @@ void handleWorldInventoryInput()
     s_worldInvPrevAltJump = curAltJump;
     s_worldInvPrevStart = curStart;
 
+    if(wasOpen || s_worldInvOpen)
+        s_worldInvBlockEnter = true;
+
     if(s_worldInvOpen)
     {
         Player[1].Controls.Up = false;
@@ -7864,6 +7870,16 @@ void handleWorldInventoryInput()
         Player[1].Controls.Jump = false;
         Player[1].Controls.AltJump = false;
         Player[1].Controls.Start = false;
+        Player[1].UnStart = false;
+    }
+    else if(s_worldInvBlockEnter)
+    {
+        Player[1].Controls.Jump = false;
+        Player[1].Controls.AltJump = false;
+        Player[1].Controls.Start = false;
+        Player[1].UnStart = false;
+        if(!curJump && !curAltJump && !curStart)
+            s_worldInvBlockEnter = false;
     }
 }
 

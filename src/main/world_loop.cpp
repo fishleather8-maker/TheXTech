@@ -529,6 +529,42 @@ resume_from_pause:
                 break;
             }
         }
+#ifdef THEXTECH_ENABLE_LUAU
+        if(LuaEngine::isWorldCloudActive())
+        {
+            bool unlocked = false;
+            for(auto p : treeWorldPathQuery(tempLocation, SORTMODE_ID))
+            {
+                WorldPath_t& path = *p;
+                if(!path.Active && CheckCollision(tempLocation, path.FullLocation()))
+                {
+                    PathPath(path, false);
+                    unlocked = true;
+                    break;
+                }
+            }
+            if(!unlocked)
+            {
+                for(auto t : treeWorldLevelQuery(tempLocation, SORTMODE_ID))
+                {
+                    WorldLevel_t& lvl = *t;
+                    if(!lvl.Active && CheckCollision(tempLocation, lvl.Location))
+                    {
+                        lvl.Active = true;
+                        PlaySound(SFX_NewPath);
+                        unlocked = true;
+                        break;
+                    }
+                }
+            }
+            if(unlocked)
+            {
+                LuaEngine::consumeWorldCloud();
+                WorldPlayer[1].Move3 = false;
+                SaveGame();
+            }
+        }
+#endif
 
         // NEW: allow CanAltJump to start levels (for starting levels using AltJump)
         if(g_config.multiplayer_pause_controls)
@@ -574,7 +610,7 @@ resume_from_pause:
                 }
             }
 
-            if(WalkAnywhere)
+            if(WalkAnywhere || s_wldCanWalk(false))
                 WorldPlayer[1].Move = 1;
 
             if(WorldPlayer[1].Move == 0)
@@ -613,7 +649,7 @@ resume_from_pause:
                 }
             }
 
-            if(WalkAnywhere)
+            if(WalkAnywhere || s_wldCanWalk(false))
                 WorldPlayer[1].Move = 2;
             if(WorldPlayer[1].Move == 0)
             {
@@ -651,7 +687,7 @@ resume_from_pause:
                 }
             }
 
-            if(WalkAnywhere)
+            if(WalkAnywhere || s_wldCanWalk(false))
                 WorldPlayer[1].Move = 3;
             if(WorldPlayer[1].Move == 0)
             {
@@ -689,7 +725,7 @@ resume_from_pause:
                 }
             }
 
-            if(WalkAnywhere)
+            if(WalkAnywhere || s_wldCanWalk(false))
                 WorldPlayer[1].Move = 4;
             if(WorldPlayer[1].Move == 0)
             {
@@ -851,6 +887,7 @@ resume_from_pause:
         }
         // else
 
+        if(s_wldCanWalk(false)) WorldPlayer[1].Move3 = false;
         if(WorldPlayer[1].Move3 && WorldPlayer[1].Move == 0)
         {
             if(g_config.world_map_fast_move)
