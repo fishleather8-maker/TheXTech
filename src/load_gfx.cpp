@@ -240,7 +240,6 @@ static bool loadCGFX(const char* subfolder,
                      bool skipMask = false)
 {
     std::string fName = (index < 0) ? stem : fmt::sprintf_ne("%s%d", stem, index);
-    std::string origPath = fmt::sprintf_ne("%sgraphics/%s/%s.png", AppPath.c_str(), subfolder, fName.c_str());
 
     std::string loadedPath;
     bool success = false;
@@ -296,6 +295,7 @@ static bool loadCGFX(const char* subfolder,
 #ifdef DEBUG_BUILD
         pLogDebug("Trying to load custom GFX: %s with mask %s", imgToUse.c_str(), maskToUse.c_str());
 #endif
+        std::string origPath = fmt::sprintf_ne("%sgraphics/%s/%s.png", AppPath.c_str(), subfolder, fName.c_str());
         XRender::lazyLoadPicture(newTexture, imgToUse, maskToUse, origPath);
         success = newTexture.inited;
         loadedPath = imgToUse;

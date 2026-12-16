@@ -69,7 +69,14 @@ bool DirListCI::existsCI(const std::string &in_name)
 
     if(subDir != std::string::npos)
     {
-        auto sdName = resolveDirCase(name.substr(0, subDir));
+        auto sdRaw = name.substr(0, subDir);
+        if(!m_curDir.empty() && sdRaw != "." && sdRaw != "..")
+        {
+            std::string up = sdRaw;
+            std::transform(up.begin(), up.end(), up.begin(), [](unsigned char c){ return std::toupper(c); });
+            if(m_dirMap.find(up) == m_dirMap.end()) return false;
+        }
+        auto sdName = resolveDirCase(sdRaw);
         auto file = name.substr(subDir + 1);
         auto sdf = m_subDirs.find(sdName);
         // std::string found;
@@ -119,7 +126,14 @@ bool DirListCI::dirExistsCI(const std::string& in_name)
 
     if(subDir != std::string::npos)
     {
-        auto sdName = resolveDirCase(name.substr(0, subDir));
+        auto sdRaw = name.substr(0, subDir);
+        if(!m_curDir.empty() && sdRaw != "." && sdRaw != "..")
+        {
+            std::string up = sdRaw;
+            std::transform(up.begin(), up.end(), up.begin(), [](unsigned char c){ return std::toupper(c); });
+            if(m_dirMap.find(up) == m_dirMap.end()) return false;
+        }
+        auto sdName = resolveDirCase(sdRaw);
         auto sdir = name.substr(subDir + 1);
         auto sdf = m_subDirs.find(sdName);
         // std::string found;
@@ -155,13 +169,15 @@ std::vector<std::string> DirListCI::getFilesList(const std::string& subDir,
         // For sub-directory path, look deeply
         auto subDirI = name.find('/');
 
-        if(subDirI != std::string::npos)
+        std::string sdRaw = (subDirI != std::string::npos) ? name.substr(0, subDirI) : name;
+        if(!m_curDir.empty() && sdRaw != "." && sdRaw != "..")
         {
-            sdName = resolveDirCase(name.substr(0, subDirI));
-            sdir = name.substr(subDirI + 1);
+            std::string up = sdRaw;
+            std::transform(up.begin(), up.end(), up.begin(), [](unsigned char c){ return std::toupper(c); });
+            if(m_dirMap.find(up) == m_dirMap.end()) return ret;
         }
-        else
-            sdName = name;
+        if(subDirI != std::string::npos) { sdName = resolveDirCase(sdRaw); sdir = name.substr(subDirI + 1); }
+        else sdName = resolveDirCase(sdRaw);
 
         auto sdf = m_subDirs.find(sdName);
         // std::string found;
@@ -201,7 +217,14 @@ std::string DirListCI::resolveFileCaseExists(const std::string &in_name)
     auto subDir = name.find('/');
     if(subDir != std::string::npos)
     {
-        auto sdName = resolveDirCase(name.substr(0, subDir));
+        auto sdRaw = name.substr(0, subDir);
+        if(!m_curDir.empty() && sdRaw != "." && sdRaw != "..")
+        {
+            std::string up = sdRaw;
+            std::transform(up.begin(), up.end(), up.begin(), [](unsigned char c){ return std::toupper(c); });
+            if(m_dirMap.find(up) == m_dirMap.end()) return std::string();
+        }
+        auto sdName = resolveDirCase(sdRaw);
         auto file = name.substr(subDir + 1);
         auto sdf = m_subDirs.find(sdName);
         std::string found;

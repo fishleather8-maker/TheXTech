@@ -317,11 +317,13 @@ static std::string resolveFileAny(const std::string& relPath, bool checkGlobalAs
             if(!ptr) { ptr = std::make_unique<DirListCI>(); ptr->setCurDir(dp); }
             return *ptr;
         };
-        if(!g_dirCustom.getCurDir().empty()) {
+        auto firstSeg = sub.substr(0, sub.find('/'));
+        bool isRel = (firstSeg == "." || firstSeg == "..");
+        if(!g_dirCustom.getCurDir().empty() && (isRel || g_dirCustom.dirExistsCI(firstSeg))) {
             std::string p = getSubDir(addSlash(g_dirCustom.getCurDir()) + sub).resolveFileCaseExistsAbs(fn);
             if(!p.empty()) return p;
         }
-        if(!g_dirEpisode.getCurDir().empty()) {
+        if(!g_dirEpisode.getCurDir().empty() && (isRel || g_dirEpisode.dirExistsCI(firstSeg))) {
             std::string p = getSubDir(addSlash(g_dirEpisode.getCurDir()) + sub).resolveFileCaseExistsAbs(fn);
             if(!p.empty()) return p;
         }
@@ -525,6 +527,11 @@ static int loadPlayerIniCalib(const std::string& filename)
     std::string p = resolveFileAny(filename, true);
     if(p.empty()) p = resolveFileAny("powerups/" + filename, true);
     if(p.empty()) return 0;
+    static std::unordered_map<std::string, PlayerCalib> s_calibFileCache;
+    if(auto cit = s_calibFileCache.find(p); cit != s_calibFileCache.end()) {
+        s_playerCalibs.push_back(cit->second);
+        return (int)s_playerCalibs.size();
+    }
     Files::Data d = Files::load_file(p);
     if(d.empty()) return 0;
 
@@ -590,6 +597,8 @@ static int loadPlayerIniCalib(const std::string& filename)
             else if(k == "duck") { cal.frames[key].duck = (v == "true" || v == "1" || v == "True" || v == "TRUE"); }
         }
     }
+    if(s_calibFileCache.size() > 128) s_calibFileCache.clear();
+    s_calibFileCache.emplace(p, cal);
     return (int)s_playerCalibs.size();
 }
 
@@ -600,36 +609,48 @@ static int l_Graphics_loadPlayerIni(lua_State* L)
     return 1;
 }
 
+static std::unordered_map<std::string, std::vector<std::pair<std::string, std::string>>> s_npcIniRawCache;
 static void parseNpcIniFile(int id, const std::string& path)
 {
-    Files::Data d = Files::load_file(path);
-    if(d.empty() || id < 1 || id > maxNPCType) return;
+    if(id < 1 || id > maxNPCType || path.empty()) return;
     auto& t = NPCTraits[id];
     NpcCallbacks& cb = s_npcCallbacks[id];
-
-    std::string text(d.c_str(), d.size());
-    size_t pos = 0;
-    while(pos < text.size())
+    auto cacheIt = s_npcIniRawCache.find(path);
+    if(cacheIt == s_npcIniRawCache.end())
     {
-        size_t eol = text.find('\n', pos);
-        if(eol == std::string::npos) eol = text.size();
-        std::string line = text.substr(pos, eol - pos);
-        pos = eol + 1;
-        if(!line.empty() && line.back() == '\r') line.pop_back();
-        auto sc = line.find(';');
-        if(sc != std::string::npos) line = line.substr(0, sc);
-        auto eq = line.find('=');
-        if(eq == std::string::npos) continue;
-
-        std::string k = line.substr(0, eq);
-        std::string v = line.substr(eq + 1);
+        Files::Data d = Files::load_file(path);
+        if(d.empty()) return;
+        std::vector<std::pair<std::string, std::string>> kvs;
+        std::string text(d.c_str(), d.size());
+        size_t pos = 0;
         auto trim = [](std::string& s) {
             while(!s.empty() && std::isspace((unsigned char)s.front())) s.erase(s.begin());
             while(!s.empty() && std::isspace((unsigned char)s.back())) s.pop_back();
         };
-        trim(k); trim(v);
-        for(char& c : k) c = (char)std::tolower((unsigned char)c);
-        if(v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
+        while(pos < text.size())
+        {
+            size_t eol = text.find('\n', pos);
+            if(eol == std::string::npos) eol = text.size();
+            std::string line = text.substr(pos, eol - pos);
+            pos = eol + 1;
+            if(!line.empty() && line.back() == '\r') line.pop_back();
+            auto sc = line.find(';');
+            if(sc != std::string::npos) line = line.substr(0, sc);
+            auto eq = line.find('=');
+            if(eq == std::string::npos) continue;
+            std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+            trim(k); trim(v);
+            for(char& c : k) c = (char)std::tolower((unsigned char)c);
+            if(v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
+            kvs.emplace_back(std::move(k), std::move(v));
+        }
+        if(s_npcIniRawCache.size() > 768) s_npcIniRawCache.clear();
+        cacheIt = s_npcIniRawCache.emplace(path, std::move(kvs)).first;
+    }
+    for(const auto& kv : cacheIt->second)
+    {
+        const std::string& k = kv.first;
+        const std::string& v = kv.second;
 
         auto toI = [&]() { return std::atoi(v.c_str()); };
         auto toB = [&]() { return v == "1" || v == "true" || v == "TRUE"; };
@@ -2514,6 +2535,9 @@ static int l_Graphics_loadImage(lua_State* L)
         lua_pushinteger(L, it->second);
         return 1;
     }
+    static std::unordered_set<std::string> s_imageMissCache;
+    std::string missKey = g_dirCustom.getCurDir() + "|" + g_dirEpisode.getCurDir() + "|" + name;
+    if(s_imageMissCache.find(missKey) != s_imageMissCache.end()) { lua_pushinteger(L, 0); return 1; }
     std::string p = resolveFileAny(name, true);
     if(p.empty()) p = resolveFileAny(std::string("powerups/") + name, true);
     if(p.empty()) p = resolveFileAny(std::string("graphics/") + name, true);
@@ -2547,6 +2571,8 @@ static int l_Graphics_loadImage(lua_State* L)
     }
     if(p.empty())
     {
+        if(s_imageMissCache.size() > 2048) s_imageMissCache.clear();
+        s_imageMissCache.insert(std::move(missKey));
         pLogWarning("[Lua] Image not found: %s", name);
         lua_pushinteger(L, 0);
         return 1;
@@ -3680,19 +3706,17 @@ static int l_require(lua_State* L)
 
 static void runLuaSnippet(lua_State* L, const char* name, const char* code)
 {
-    size_t sbc = 0;
-    char* bc = luau_compile(code, strlen(code), nullptr, &sbc);
-    if(bc)
-    {
-        if(luau_load(L, name, bc, sbc, 0) == 0)
-        {
-            if(lua_pcall(L, 0, 0, 0) != 0)
-                reportError(L, name);
-        }
-        else
-            reportError(L, name);
-        free(bc);
+    static std::unordered_map<const char*, std::string> s_snippetBytecode;
+    auto it = s_snippetBytecode.find(code);
+    if(it == s_snippetBytecode.end()) {
+        size_t sbc = 0; char* bc = luau_compile(code, strlen(code), nullptr, &sbc);
+        if(!bc) return;
+        std::string compiled(bc, sbc); free(bc);
+        it = s_snippetBytecode.emplace(code, std::move(compiled)).first;
     }
+    if(luau_load(L, name, it->second.data(), it->second.size(), 0) == 0) {
+        if(lua_pcall(L, 0, 0, 0) != 0) reportError(L, name);
+    } else reportError(L, name);
 }
 
 static void registerAPI(lua_State* L)
@@ -5934,6 +5958,8 @@ static void ensureLocalNpcCache()
     }
 }
 
+static bool s_inWorldLoad = false;
+static std::unordered_map<std::string, bool> s_scriptIsEnemyOnly;
 static bool loadNpcScript(lua_State* L, int id)
 {
     ensureGlobalNpcCache();
@@ -5949,6 +5975,7 @@ static bool loadNpcScript(lua_State* L, int id)
     if(p.empty()) { auto it = s_globalNpcScript.find(id); if(it != s_globalNpcScript.end()) p = it->second; }
     if(p.empty())
         return false;
+    if(s_inWorldLoad) { auto wit = s_scriptIsEnemyOnly.find(p); if(wit != s_scriptIsEnemyOnly.end() && wit->second) return false; }
 
     std::string cname = fmt::sprintf_ne("npc-%d", id);
     if(!compileAndPushChunk(L, p, cname.c_str()))
@@ -5987,6 +6014,7 @@ static bool loadNpcScript(lua_State* L, int id)
         lua_pop(L, 1);
 
     lua_pop(L, 3);
+    s_scriptIsEnemyOnly[p] = (!NPCTraits[id].IsABonus && !s_npcCallbacks[id].powerup);
     return true;
 }
 
@@ -6127,8 +6155,8 @@ void unload()
     s_loaded = false;
     s_tickCount = 0;
     s_npcCallbacks.clear();
-    if(LevelEditor) s_localNpcScanKey.clear();
-    if(s_images.size() > 384)
+    if(LevelEditor) { s_localNpcScanKey.clear(); s_npcIniRawCache.clear(); s_scriptIsEnemyOnly.clear(); }
+    if(s_images.size() > 1280)
     {
         s_images.clear();
         s_imageCache.clear();
@@ -6148,7 +6176,7 @@ void unload()
             s_chanToken[ch] = 0;
         }
     }
-    if(s_customSfx.size() > 160)
+    if(s_customSfx.size() > 384)
     {
         for(auto& cs : s_customSfx)
             if(cs.chunk) Mix_FreeChunk(cs.chunk);
@@ -6232,8 +6260,10 @@ void onWorldLoad()
     registerAPI(s_L);
 
     // Load custom powerup definitions on World Map so icons & sprites work on World Map too!
+    s_inWorldLoad = true;
     for(int id = std::min(firstCustomNPCType, 311); id <= maxNPCType; ++id)
         if(id >= firstCustomNPCType || id == 311 || id == 312) loadNpcScript(s_L, id);
+    s_inWorldLoad = false;
 
     // Look for map.luau / map.lua in episode folder
     std::string mapScript = resolveFileAny("map.luau", false);

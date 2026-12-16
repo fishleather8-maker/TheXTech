@@ -41,6 +41,8 @@
 #include <fmt_format_ne.h>
 
 #include <chrono>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "core/base/render_base.h"
 #include "core/render.h"
@@ -284,15 +286,26 @@ void AbstractRender_t::lazyLoadPicture(StdPicture_Sub& target,
     target.l.lazyLoaded = true;
 
 #ifdef THEXTECH_BUILD_GL_MODERN
-    // load fragment shader if it exists
-    if(Files::fileExists(path + ".frag"))
-    {
+    static auto s_hasSidecarFast = [](const std::string& fullPath) -> bool {
+        if(fullPath.rfind("saf:", 0) == 0 || fullPath.rfind("content:", 0) == 0) return Files::fileExists(fullPath);
+        auto slash = fullPath.find_last_of('/');
+        if(slash == std::string::npos) return Files::fileExists(fullPath);
+        std::string dir = fullPath.substr(0, slash + 1), fn = fullPath.substr(slash + 1);
+        static std::unordered_map<std::string, std::unordered_set<std::string>> s_cache;
+        if(s_cache.size() > 256) s_cache.clear();
+        auto it = s_cache.find(dir);
+        if(it == s_cache.end()) {
+            std::unordered_set<std::string> fs; DirMan d(dir); std::vector<std::string> files;
+            if(d.exists()) { d.getListOfFiles(files, {".frag", ".ini"}); for(auto& f : files) fs.insert(std::move(f)); }
+            it = s_cache.emplace(std::move(dir), std::move(fs)).first;
+        }
+        return it->second.find(fn) != it->second.end();
+    };
+    if(s_hasSidecarFast(path + ".frag")) {
         pLogDebug("Loading user shader [%s%s]...", path.c_str(), ".frag");
         target.l.fragmentShaderSource = Files::load_file(path + ".frag");
     }
-
-    // load lighting info if it exists
-    if(Files::fileExists(path + ".ini"))
+    if(s_hasSidecarFast(path + ".ini"))
     {
         IniProcessing ini = Files::load_ini(path + ".ini");
         std::string temp;
