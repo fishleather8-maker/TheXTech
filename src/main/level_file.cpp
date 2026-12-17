@@ -19,6 +19,8 @@
  */
 
 #include "sdl_proxy/sdl_stdinc.h"
+#include <map>
+#include <algorithm>
 #include "sdl_proxy/sdl_timer.h"
 
 #include <json/json_rwops_input.hpp>
@@ -1423,6 +1425,47 @@ void OpenLevel_FixLayersEvents(const LevelLoad& load)
     }
 
     LAYER_USED_P_SWITCH = FindLayer(LAYER_USED_P_SWITCH_TITLE);
+}
+
+bool InspectLevelNPCs(const std::string& rawLevelFile, std::vector<std::pair<int, int>>& outNpcCounts, std::string& outTitle)
+{
+    outNpcCounts.clear();
+    outTitle.clear();
+    if(rawLevelFile.empty()) return false;
+    std::string rel;
+    validateLevelName(rel, rawLevelFile);
+    std::string fullPath = Files::isAbsolute(rel) ? rel : (FileNamePath + rel);
+    SDL_RWops* fp = Files::open_file(fullPath, "r");
+    if(!fp) return false;
+    PGE_FileFormats_misc::RWopsTextInput input(fp, fullPath);
+
+    struct ScanCtx { std::map<int, int> counts; std::string title; } ctx;
+    LevelLoadCallbacks cb;
+    cb.load_head = [](void* ud, LevelHead& head) -> bool {
+        ((ScanCtx*)ud)->title = head.LevelName;
+        return true;
+    };
+    cb.load_npc = [](void* ud, LevelNPC& n) -> bool {
+        auto* c = (ScanCtx*)ud;
+        if(n.id >= 1 && n.id <= maxNPCType) c->counts[(int)n.id]++;
+        if(n.contents >= 1 && n.contents <= maxNPCType) c->counts[(int)n.contents]++;
+        return true;
+    };
+    cb.load_block = [](void* ud, LevelBlock& b) -> bool {
+        auto* c = (ScanCtx*)ud;
+        if(b.npc_id > 1000 && b.npc_id - 1000 <= maxNPCType) c->counts[(int)(b.npc_id - 1000)]++;
+        return true;
+    };
+    cb.userdata = &ctx;
+    FileFormats::OpenLevelFileT(input, cb);
+    outTitle = ctx.title.empty() ? rel : ctx.title;
+    for(const auto& kv : ctx.counts) outNpcCounts.push_back(kv);
+    std::stable_sort(outNpcCounts.begin(), outNpcCounts.end(), [](const std::pair<int,int>& a, const std::pair<int,int>& b){
+        bool ac = (a.first >= 311), bc = (b.first >= 311);
+        if(ac != bc) return ac;
+        return a.first < b.first;
+    });
+    return true;
 }
 
 LevelLoadCallbacks OpenLevel_SetupCallbacks(LevelLoad& load)

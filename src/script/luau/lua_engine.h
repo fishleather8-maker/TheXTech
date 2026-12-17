@@ -42,6 +42,7 @@ namespace LuaEngine
     bool isBlockCustomInvisible(int blockIdx);
     bool onDrawPlayer(Player_t& p, int Z, int sX, int sY, XTColor color);
     StdPicture* getCustomPlayerTexture(Player_t& p);
+    StdPicture* getNpcIconTex(int npcId);
     void adjustCustomPlayerOffset(Player_t& p, int& offX, int& offY);
     void onVanillaTouchBonusEnd(int plrIdx, int npcType);
     void onSaveGame(const std::string& worldFilePath, int saveSlot);

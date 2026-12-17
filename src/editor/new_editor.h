@@ -104,6 +104,7 @@ private:
         SPECIAL_PAGE_OBJ_LAYER,
         SPECIAL_PAGE_OBJ_TRIGGERS,
         SPECIAL_PAGE_BLOCK_CONTENTS,
+        SPECIAL_PAGE_REPLACE_NPC,
         SPECIAL_PAGE_WARP_TRANSITION,
         SPECIAL_PAGE_LEVEL_EXIT,
         SPECIAL_PAGE_WORLD_SETTINGS,
@@ -265,6 +266,12 @@ public:
     void FocusBGO();
     // set m_tile_page based on the editor cursor
     void FocusTile();
+    bool IsNpcActionOpen() const;
+    void OpenNpcAction(int npcType);
+    bool IsLevelInspectOpen() const;
+    void OpenLevelInspect(const std::string& levelFile);
+    bool HandleWorldLevelInspectTick();
+    void DrawWorldLevelInspectOverlay(int sx, int sy, int sw, int sh);
 };
 
 extern EditorScreen editorScreen;

@@ -19,6 +19,7 @@
  */
 
 #include <Utils/files.h>
+#include "editor/new_editor.h"
 #include <Integrator/integrator.h>
 #include <pge_delay.h>
 #include <fmt_format_ne.h>
@@ -409,6 +410,35 @@ void WorldLoop()
         {
             PauseInit(PauseCode::PauseScreen, 0);
             return;
+        }
+        if(editorScreen.HandleWorldLevelInspectTick())
+            return;
+        {
+            static int s_wmHold = 0, s_wmX = 0, s_wmY = 0;
+            if(SharedCursor.Primary)
+            {
+                int cx = (int)SharedCursor.X, cy = (int)SharedCursor.Y;
+                if(s_wmHold == 0 || std::abs(cx - s_wmX) > 14 || std::abs(cy - s_wmY) > 14) { s_wmHold = 1; s_wmX = cx; s_wmY = cy; }
+                else if(++s_wmHold == 28)
+                {
+                    int camX = vScreen[Z].CameraAddX_i() + XRender::TargetOverscanX;
+                    int camY = vScreen[Z].CameraAddY_i();
+                    int wx = cx - vScreen[Z].TargetX() - camX;
+                    int wy = cy - vScreen[Z].TargetY() - camY;
+                    TinyLocation_t qLoc; qLoc.X = wx - 8; qLoc.Y = wy - 8; qLoc.Width = 16; qLoc.Height = 16;
+                    for(auto t : treeWorldLevelQuery(qLoc, SORTMODE_ID))
+                    {
+                        WorldLevel_t& lvl = *t;
+                        if(CheckCollision(qLoc, lvl.Location))
+                        {
+                            editorScreen.OpenLevelInspect(lvl.FileName);
+                            PlaySound(SFX_Saw);
+                            break;
+                        }
+                    }
+                }
+            }
+            else s_wmHold = 0;
         }
 #ifdef THEXTECH_ENABLE_LUAU
         LuaEngine::handleWorldInventoryInput();

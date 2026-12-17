@@ -24,6 +24,8 @@
 #define LEVEL_FILE_H
 
 #include <string>
+#include <utility>
+#include <vector>
 #include <PGE_File_Formats/lvl_filedata.h>
 
 extern void addMissingLvlSuffix(std::string &fileName);
@@ -31,6 +33,7 @@ extern void validateLevelName(std::string &out, const std::string &raw);
 
 //! loads the level
 bool OpenLevel(std::string FilePath);
+bool InspectLevelNPCs(const std::string& rawLevelFile, std::vector<std::pair<int, int>>& outNpcCounts, std::string& outTitle);
 bool OpenLevelData(PGE_FileFormats_misc::TextInput& input, const std::string FilePath = std::string());
 void OpenLevelDataPost();
 //! Reset everything to zero

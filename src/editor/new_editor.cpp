@@ -52,6 +52,12 @@
 
 #include "editor.h"
 #include "editor/new_editor.h"
+#include "main/level_file.h"
+#include "main/trees.h"
+#include "npc.h"
+#ifdef THEXTECH_ENABLE_LUAU
+#include "script/luau/lua_engine.h"
+#endif
 #include "editor/write_level.h"
 #include "editor/write_world.h"
 
@@ -543,7 +549,43 @@ void EditorScreen::UpdateNPC(CallMode mode, int x, int y, NPCID type)
         pLogWarning("Attempted to render NPC type %d, but the max NPC type is %d!", type, maxNPCType);
         return;
     }
-    if(m_special_page != SPECIAL_PAGE_BLOCK_CONTENTS)
+    if(m_special_page == SPECIAL_PAGE_REPLACE_NPC)
+    {
+        if(UpdateNPCButton(mode, x, y, type, false))
+        {
+            extern int g_replaceSrcNpc;
+            if(g_replaceSrcNpc >= 1 && g_replaceSrcNpc <= maxNPCType && type != g_replaceSrcNpc)
+            {
+                for(int i = 1; i <= numNPCs; ++i)
+                {
+                    if((int)NPC[i].Type == g_replaceSrcNpc)
+                    {
+                        num_t cx = NPC[i].Location.X + NPC[i].Location.Width / 2;
+                        num_t bot = NPC[i].Location.Y + NPC[i].Location.Height;
+                        NPC[i].Type = type;
+                        NPC[i].DefaultType = type;
+                        NPC[i].Location.Width = NPCWidth(type);
+                        NPC[i].Location.Height = NPCHeight(type);
+                        NPC[i].Location.X = cx - NPC[i].Location.Width / 2;
+                        NPC[i].Location.Y = bot - NPC[i].Location.Height;
+                        NPC[i].DefaultLocationX = NPC[i].Location.X;
+                        NPC[i].DefaultLocationY = NPC[i].Location.Y;
+                        NPC[i].Frame = 0; NPC[i].FrameCount = 0;
+                        NPC[i].Special = 0; NPC[i].DefaultSpecial = 0;
+                        treeNPCUpdate(&NPC[i]);
+                        NPCFrames(i);
+                    }
+                }
+                PlaySound(SFX_GotItem);
+            }
+            g_replaceSrcNpc = 0;
+            m_special_page = SPECIAL_PAGE_NONE;
+            active = false;
+            MouseRelease = false;
+            MouseCancel = true;
+        }
+    }
+    else if(m_special_page != SPECIAL_PAGE_BLOCK_CONTENTS)
     {
         bool sel = (EditorCursor.NPC.Type == type ||
             (EditorCursor.NPC.Special == type && NPCIsContainer(EditorCursor.NPC)));
@@ -583,7 +625,7 @@ void EditorScreen::UpdateNPCScreen(CallMode mode)
         XRender::renderRect(38, 40, 2, e_ScreenH - 40, XTColorF(0.25_n, 0.0_n, 0.5_n), true);
     }
 
-    if(m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS && UpdateButton(mode, e_ScreenW - 40 + 4, 40 + 4, GFX.EIcons, false, 0, 32*Icon::x, 32, 32))
+    if((m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS || m_special_page == SPECIAL_PAGE_REPLACE_NPC) && UpdateButton(mode, e_ScreenW - 40 + 4, 40 + 4, GFX.EIcons, false, 0, 32*Icon::x, 32, 32))
     {
         m_special_page = SPECIAL_PAGE_NONE;
     }
@@ -615,7 +657,13 @@ void EditorScreen::UpdateNPCScreen(CallMode mode)
                 m_NPC_page = index;
         }
 
-        if(m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS && mode == CallMode::Render)
+        if(m_special_page == SPECIAL_PAGE_REPLACE_NPC && mode == CallMode::Render)
+    {
+        extern int g_replaceSrcNpc;
+        SuperPrint(fmt::sprintf_ne("REPLACE NPC #%d", g_replaceSrcNpc), 3, e_ScreenW - 196, 90, XTColor(130, 255, 160));
+        SuperPrint("TAP TARGET NPC", 3, e_ScreenW - 196, 114, XTColor(230, 230, 255));
+    }
+    if(m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS && mode == CallMode::Render)
             XRender::renderRect(0, (40 * index) + 40 + -2, 40, 4, XTColorF(0.25_n, 0.0_n, 0.5_n), true);
 
         if(m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS && UpdateNPCButton(mode, 4, 4 + (40 * index) + 40, NPCID_COIN_S3, m_NPC_page == -1))
@@ -5671,6 +5719,117 @@ void EditorScreen::UpdateSelectorBar(CallMode mode, bool select_bar_only)
     }
 }
 
+int g_replaceSrcNpc = 0;
+static bool s_npcActionOpen = false;
+static int s_npcActionType = 0;
+static int s_npcActionCount = 0;
+static bool s_lvlInspectOpen = false;
+static std::string s_lvlInspectTitle;
+static std::vector<std::pair<int, int>> s_lvlInspectNpcs;
+static int s_lvlInspectScroll = 0;
+static bool s_ignoreFirstRelease = false;
+static bool s_wmPrevPrimary = false;
+
+bool EditorScreen::IsNpcActionOpen() const { return s_npcActionOpen; }
+void EditorScreen::OpenNpcAction(int npcType)
+{
+    s_npcActionType = npcType;
+    s_npcActionCount = 0;
+    for(int i = 1; i <= numNPCs; ++i)
+        if((int)NPC[i].Type == npcType) s_npcActionCount++;
+    s_npcActionOpen = (s_npcActionCount > 0);
+    s_ignoreFirstRelease = true;
+}
+bool EditorScreen::IsLevelInspectOpen() const { return s_lvlInspectOpen; }
+void EditorScreen::OpenLevelInspect(const std::string& levelFile)
+{
+    s_lvlInspectNpcs.clear();
+    s_lvlInspectTitle.clear();
+    s_lvlInspectScroll = 0;
+    InspectLevelNPCs(levelFile, s_lvlInspectNpcs, s_lvlInspectTitle);
+    s_lvlInspectOpen = true;
+    s_ignoreFirstRelease = true;
+    s_wmPrevPrimary = SharedCursor.Primary;
+}
+bool EditorScreen::HandleWorldLevelInspectTick()
+{
+    if(!s_lvlInspectOpen) return false;
+    bool released = (!SharedCursor.Primary && s_wmPrevPrimary);
+    s_wmPrevPrimary = SharedCursor.Primary;
+    if(released && s_ignoreFirstRelease) { s_ignoreFirstRelease = false; return true; }
+    if(Player[1].Controls.Jump || Player[1].Controls.Run || SharedPause) { s_lvlInspectOpen = false; return true; }
+    if(released)
+    {
+        int px = (int)SharedCursor.X, py = (int)SharedCursor.Y;
+        int sw = vScreen[1].Width > 0 ? vScreen[1].Width : 800;
+        int sh = vScreen[1].Height > 0 ? vScreen[1].Height : 600;
+        int boxW = std::min(460, sw - 40), boxH = std::min(340, sh - 60);
+        int bx = vScreen[1].ScreenLeft + (sw - boxW) / 2, by = vScreen[1].ScreenTop + (sh - boxH) / 2;
+        if(px >= bx + boxW - 44 && px < bx + boxW && py >= by && py < by + 40) { s_lvlInspectOpen = false; PlaySound(SFX_Saw); }
+        else if(px >= bx + boxW - 84 && px < bx + boxW - 44 && py >= by && py < by + 40) { s_lvlInspectScroll = std::max(0, s_lvlInspectScroll - 1); }
+        else if(px >= bx + boxW - 124 && px < bx + boxW - 84 && py >= by && py < by + 40) { s_lvlInspectScroll++; }
+        else if(px < bx || px >= bx + boxW || py < by || py >= by + boxH) { s_lvlInspectOpen = false; }
+    }
+    return true;
+}
+void EditorScreen::DrawWorldLevelInspectOverlay(int sx, int sy, int sw, int sh)
+{
+    if(!s_lvlInspectOpen) return;
+    int boxW = std::min(460, sw - 40), boxH = std::min(340, sh - 60);
+    int bx = sx + (sw - boxW) / 2, by = sy + (sh - boxH) / 2;
+    XRender::renderRect(bx - 3, by - 3, boxW + 6, boxH + 6, XTColor(255, 255, 255, 220), true);
+    XRender::renderRect(bx, by, boxW, boxH, XTColor(16, 20, 44, 240), true);
+    XRender::renderRect(bx, by, boxW, 38, XTColor(34, 48, 96, 255), true);
+    std::string hdr = s_lvlInspectTitle.empty() ? "LEVEL NPCs" : s_lvlInspectTitle;
+    if(hdr.size() > 18) hdr = hdr.substr(0, 18);
+    SuperPrint(fmt::sprintf_ne("%s (%d)", hdr.c_str(), (int)s_lvlInspectNpcs.size()), 3, bx + 10, by + 10, XTColor(255, 240, 140));
+    XRender::renderRect(bx + boxW - 36, by + 4, 32, 30, XTColor(160, 40, 40), true);
+    SuperPrint("X", 3, bx + boxW - 26, by + 10, XTColor(255, 255, 255));
+    int cols = std::max(1, (boxW - 20) / 54);
+    int rows = std::max(1, (boxH - 52) / 56);
+    int maxScroll = std::max(0, ((int)s_lvlInspectNpcs.size() + cols - 1) / cols - rows);
+    if(s_lvlInspectScroll > maxScroll) s_lvlInspectScroll = maxScroll;
+    if(maxScroll > 0)
+    {
+        XRender::renderRect(bx + boxW - 76, by + 4, 32, 30, XTColor(60, 80, 130), true);
+        SuperPrint("^", 3, bx + boxW - 65, by + 10, XTColor(255, 255, 255));
+        XRender::renderRect(bx + boxW - 114, by + 4, 32, 30, XTColor(60, 80, 130), true);
+        SuperPrint("v", 3, bx + boxW - 103, by + 10, XTColor(255, 255, 255));
+    }
+    if(s_lvlInspectNpcs.empty())
+    {
+        SuperPrintCenter("NO NPCS IN THIS LEVEL", 3, bx + boxW / 2, by + boxH / 2 - 8, XTColor(200, 200, 220));
+        return;
+    }
+    int startIdx = s_lvlInspectScroll * cols;
+    int maxShow = rows * cols;
+    for(int k = 0; k < maxShow && startIdx + k < (int)s_lvlInspectNpcs.size(); ++k)
+    {
+        int id = s_lvlInspectNpcs[startIdx + k].first;
+        int cnt = s_lvlInspectNpcs[startIdx + k].second;
+        int r = k / cols, c = k % cols;
+        int cx = bx + 12 + c * 54, cy = by + 46 + r * 56;
+        XRender::renderRect(cx, cy, 48, 50, (id >= 311) ? XTColor(46, 56, 98, 220) : XTColor(32, 38, 64, 220), true);
+        StdPicture* pic = (id >= 1 && id <= maxNPCType && GFXNPC[id].inited) ? &GFXNPC[id] : nullptr;
+#ifdef THEXTECH_ENABLE_LUAU
+        if(!pic) pic = LuaEngine::getNpcIconTex(id);
+#endif
+        if(pic && pic->inited && pic->w > 0 && pic->h > 0)
+        {
+            int sw0 = (id >= 1 && id <= maxNPCType && NPCWidthGFX(id) > 0) ? NPCWidthGFX(id) : ((id >= 1 && id <= maxNPCType && NPCWidth(id) > 0) ? NPCWidth(id) : pic->w);
+            int sh0 = (id >= 1 && id <= maxNPCType && NPCHeightGFX(id) > 0) ? NPCHeightGFX(id) : ((id >= 1 && id <= maxNPCType && NPCHeight(id) > 0) ? NPCHeight(id) : std::min(pic->w, pic->h));
+            if(sw0 > pic->w) sw0 = pic->w;
+            if(sh0 > pic->h) sh0 = pic->h;
+            int dw = 28, dh = 28;
+            if(sw0 > sh0) dh = std::max(8, (sh0 * 28) / sw0);
+            else if(sh0 > sw0) dw = std::max(8, (sw0 * 28) / sh0);
+            XRender::renderTextureScaleEx(cx + 24 - dw / 2, cy + 16 - dh / 2, dw, dh, *pic, 0, 0, sw0, sh0);
+        }
+        SuperPrint(fmt::sprintf_ne("%d", id), 3, cx + 2, cy + 32, (id >= 311) ? XTColor(130, 255, 170) : XTColor(235, 235, 255));
+        SuperPrint(fmt::sprintf_ne("x%d", cnt), 3, cx + 2, cy + 2, XTColor(255, 220, 110));
+    }
+}
+
 void EditorScreen::UpdateEditorScreen(CallMode mode, bool second_screen)
 {
     // second screen is like the upper screen of the 3DS or the TV of the Wii U -- any screen without a direct pointing device
@@ -5686,6 +5845,83 @@ void EditorScreen::UpdateEditorScreen(CallMode mode, bool second_screen)
             return;
 
         MenuMouseRelease = MouseRelease && !MenuMouseRelease && !SharedCursor.Primary;
+    if(s_lvlInspectOpen && !second_screen)
+    {
+        int boxW = std::min(460, e_ScreenW - 40), boxH = std::min(340, e_ScreenH - 60);
+        int bx = (e_ScreenW - boxW) / 2, by = (e_ScreenH - boxH) / 2;
+        if(mode == CallMode::Render)
+        {
+            XRender::setViewport(XRender::TargetW / 2 - e_ScreenW / 2, 0, e_ScreenW, e_ScreenH);
+            DrawWorldLevelInspectOverlay(0, 0, e_ScreenW, e_ScreenH);
+            XRender::resetViewport();
+        }
+        else if(mode == CallMode::Logic)
+        {
+            bool rel = (!SharedCursor.Primary && s_wmPrevPrimary);
+            s_wmPrevPrimary = SharedCursor.Primary;
+            if(rel && s_ignoreFirstRelease) { s_ignoreFirstRelease = false; }
+            else if(rel)
+            {
+                if(EditorCursor.X >= bx + boxW - 40 && EditorCursor.X < bx + boxW && EditorCursor.Y >= by && EditorCursor.Y < by + 40) { s_lvlInspectOpen = false; PlaySound(SFX_Saw); }
+                else if(EditorCursor.X >= bx + boxW - 80 && EditorCursor.X < bx + boxW - 40 && EditorCursor.Y >= by && EditorCursor.Y < by + 40) { s_lvlInspectScroll = std::max(0, s_lvlInspectScroll - 1); }
+                else if(EditorCursor.X >= bx + boxW - 120 && EditorCursor.X < bx + boxW - 80 && EditorCursor.Y >= by && EditorCursor.Y < by + 40) { s_lvlInspectScroll++; }
+                else if(EditorCursor.X < bx || EditorCursor.X >= bx + boxW || EditorCursor.Y < by || EditorCursor.Y >= by + boxH) { s_lvlInspectOpen = false; }
+            }
+            MenuMouseRelease = !SharedCursor.Primary;
+        }
+        return;
+    }
+    if(s_npcActionOpen && !second_screen)
+    {
+        int bw = 340, bh = 180;
+        int bx = (e_ScreenW - bw) / 2, by = (e_ScreenH - bh) / 2;
+        if(mode == CallMode::Render)
+        {
+            XRender::setViewport(XRender::TargetW / 2 - e_ScreenW / 2, 0, e_ScreenW, e_ScreenH);
+            XRender::renderRect(bx - 3, by - 3, bw + 6, bh + 6, XTColor(255, 255, 255, 220), true);
+            XRender::renderRect(bx, by, bw, bh, XTColor(18, 22, 48, 240), true);
+            XRender::renderRect(bx, by, bw, 40, XTColor(40, 56, 110, 255), true);
+            SuperPrint(fmt::sprintf_ne("NPC #%d (x%d)", s_npcActionType, s_npcActionCount), 3, bx + 14, by + 12, XTColor(255, 240, 140));
+            XRender::renderRect(bx + 20, by + 54, bw - 40, 36, XTColor(40, 140, 75, 255), true);
+            SuperPrintCenter("REPLACE ALL NPC", 3, bx + bw / 2, by + 64, XTColor(255, 255, 255));
+            XRender::renderRect(bx + 20, by + 98, bw - 40, 36, XTColor(170, 45, 45, 255), true);
+            SuperPrintCenter("REMOVE ALL NPC", 3, bx + bw / 2, by + 108, XTColor(255, 255, 255));
+            XRender::renderRect(bx + 90, by + 142, bw - 180, 28, XTColor(70, 75, 95, 255), true);
+            SuperPrintCenter("CANCEL", 3, bx + bw / 2, by + 148, XTColor(230, 230, 240));
+            XRender::resetViewport();
+        }
+        else if(mode == CallMode::Logic)
+        {
+            static bool s_naPrev = true;
+            bool rel = (!SharedCursor.Primary && s_naPrev);
+            s_naPrev = SharedCursor.Primary;
+            if(rel && s_ignoreFirstRelease) { s_ignoreFirstRelease = false; }
+            else if(rel)
+            {
+                int cx = EditorCursor.X, cy = EditorCursor.Y;
+                if(cx >= bx + 20 && cx < bx + bw - 20 && cy >= by + 54 && cy < by + 90)
+                {
+                    g_replaceSrcNpc = s_npcActionType;
+                    s_npcActionOpen = false;
+                    m_special_page = SPECIAL_PAGE_REPLACE_NPC;
+                    active = true;
+                    FocusNPC();
+                    PlaySound(SFX_Saw);
+                }
+                else if(cx >= bx + 20 && cx < bx + bw - 20 && cy >= by + 98 && cy < by + 134)
+                {
+                    for(int i = numNPCs; i >= 1; --i)
+                        if((int)NPC[i].Type == s_npcActionType) { NPC[i].DefaultType = NPCID_NULL; KillNPC(i, 9); }
+                    s_npcActionOpen = false;
+                    PlaySound(SFX_Smash);
+                }
+                else if((cx >= bx + 90 && cx < bx + bw - 90 && cy >= by + 142 && cy < by + 170) || cx < bx || cx >= bx + bw || cy < by || cy >= by + bh)
+                    s_npcActionOpen = false;
+            }
+            MenuMouseRelease = !SharedCursor.Primary;
+        }
+        return;
+    }
     }
 
     e_tooltip = nullptr;
@@ -5750,7 +5986,7 @@ void EditorScreen::UpdateEditorScreen(CallMode mode, bool second_screen)
         UpdateEventSettingsScreen(mode);
     else if(m_special_page == SPECIAL_PAGE_OBJ_TRIGGERS || m_special_page == SPECIAL_PAGE_EVENT_TRIGGER)
         UpdateEventsSubScreen(mode);
-    else if(m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS || m_special_page == SPECIAL_PAGE_LEVELTEST_HELDNPC)
+    else if(m_special_page == SPECIAL_PAGE_BLOCK_CONTENTS || m_special_page == SPECIAL_PAGE_LEVELTEST_HELDNPC || m_special_page == SPECIAL_PAGE_REPLACE_NPC)
         UpdateNPCScreen(mode);
     else if(m_special_page == SPECIAL_PAGE_EDITOR_SETTINGS)
         UpdateEditorSettingsScreen(mode);

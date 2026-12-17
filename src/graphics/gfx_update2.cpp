@@ -19,6 +19,7 @@
  */
 
 #include <sdl_proxy/sdl_stdinc.h>
+#include "editor/new_editor.h"
 
 #include <fontman/font_manager.h>
 
@@ -577,6 +578,7 @@ void UpdateGraphics2(bool skipRepaint)
 #ifdef THEXTECH_ENABLE_LUAU
         LuaEngine::drawWorldInventory(vScreen[Z].ScreenLeft, vScreen[Z].ScreenTop, vScreen[Z].Width);
 #endif
+        editorScreen.DrawWorldLevelInspectOverlay(vScreen[Z].ScreenLeft, vScreen[Z].ScreenTop, vScreen[Z].Width, vScreen[Z].Height);
 
         // Print the level's name
         if(WorldPlayer[1].LevelIndex)

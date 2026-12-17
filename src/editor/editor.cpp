@@ -497,6 +497,59 @@ void UpdateEditor()
 
         UpdateInteract();
 
+        static int s_holdFrames = 0, s_holdSX = 0, s_holdSY = 0;
+        if(editorScreen.IsNpcActionOpen() || editorScreen.IsLevelInspectOpen())
+        {
+            s_holdFrames = 0;
+            MouseCancel = true;
+            MouseRelease = false;
+        }
+        else if(SharedCursor.Primary && !MouseCancel && !editorScreen.active && !MagicHand && EditorCursor.Y > 40 && !JustPlacedNPC)
+        {
+            if(s_holdFrames == 0 || std::abs(EditorCursor.X - s_holdSX) > 14 || std::abs(EditorCursor.Y - s_holdSY) > 14)
+            {
+                s_holdFrames = 1; s_holdSX = EditorCursor.X; s_holdSY = EditorCursor.Y;
+            }
+            else if(++s_holdFrames == 28)
+            {
+                if(!WorldEditor && EditorCursor.Mode != OptCursor_t::LVL_ERASER)
+                {
+                    num_t wx = EditorCursor.X - vScreen[1].TargetX() - vScreen[1].X;
+                    num_t wy = EditorCursor.Y - vScreen[1].TargetY() - vScreen[1].Y;
+                    Location_t probe; probe.X = wx - 6; probe.Y = wy - 6; probe.Width = 12; probe.Height = 12;
+                    for(int A : treeNPCQuery(probe, SORTMODE_ID))
+                    {
+                        Location_t tLoc = NPC[A].Location;
+                        if(NPC[A].Type == NPCID_ITEM_BURIED) tLoc.Y -= 16;
+                        if(CursorCollision(probe, tLoc) && !NPC[A].Hidden)
+                        {
+                            editorScreen.OpenNpcAction((int)NPC[A].Type);
+                            MouseCancel = true; MouseRelease = false;
+                            PlaySound(SFX_Saw);
+                            break;
+                        }
+                    }
+                }
+                else if(WorldEditor && EditorCursor.Mode != OptCursor_t::LVL_ERASER)
+                {
+                    num_t wx = EditorCursor.X - vScreen[1].TargetX() - XRender::TargetOverscanX - vScreen[1].X;
+                    num_t wy = EditorCursor.Y - vScreen[1].TargetY() - vScreen[1].Y;
+                    Location_t probe; probe.X = wx - 6; probe.Y = wy - 6; probe.Width = 12; probe.Height = 12;
+                    for(int A = 1; A <= numWorldLevels; A++)
+                    {
+                        if(CursorCollision(probe, WorldLevel[A].Location))
+                        {
+                            editorScreen.OpenLevelInspect(WorldLevel[A].FileName);
+                            MouseCancel = true; MouseRelease = false;
+                            PlaySound(SFX_Saw);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        else if(!SharedCursor.Primary) s_holdFrames = 0;
+
         // affect the world when holding the mouse, or when you've just released the mouse if not resizing something
         if(((MouseClick_Current && (EditorCursor.Paintbrush || EditorCursor.InteractFlags > 1)) || (MouseRelease_New && EditorCursor.InteractFlags <= 1 && !EditorCursor.Paintbrush)) && !editorScreen.active && EditorCursor.Y > 40)
         {

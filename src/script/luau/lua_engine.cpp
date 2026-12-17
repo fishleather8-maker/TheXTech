@@ -7268,6 +7268,11 @@ bool onPlayerHurt(int plrIdx)
     return cancel;
 }
 
+StdPicture* getNpcIconTex(int npcId)
+{
+    return getOrLoadNpcIcon(npcId);
+}
+
 StdPicture* getCustomPlayerTexture(Player_t& p)
 {
     int plrIdx = 1;
