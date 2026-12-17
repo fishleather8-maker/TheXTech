@@ -5719,6 +5719,7 @@ void EditorScreen::UpdateSelectorBar(CallMode mode, bool select_bar_only)
     }
 }
 
+extern bool MouseCancel;
 int g_replaceSrcNpc = 0;
 static bool s_npcActionOpen = false;
 static int s_npcActionType = 0;
