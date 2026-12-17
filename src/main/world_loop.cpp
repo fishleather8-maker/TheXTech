@@ -19,6 +19,7 @@
  */
 
 #include <Utils/files.h>
+#include "core/render.h"
 #include "editor/new_editor.h"
 #include <Integrator/integrator.h>
 #include <pge_delay.h>
