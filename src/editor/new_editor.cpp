@@ -582,7 +582,6 @@ void EditorScreen::UpdateNPC(CallMode mode, int x, int y, NPCID type)
             m_special_page = SPECIAL_PAGE_NONE;
             active = false;
             MouseRelease = false;
-            MouseCancel = true;
         }
     }
     else if(m_special_page != SPECIAL_PAGE_BLOCK_CONTENTS)
