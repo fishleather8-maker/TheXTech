@@ -7268,11 +7268,6 @@ bool onPlayerHurt(int plrIdx)
     return cancel;
 }
 
-StdPicture* getNpcIconTex(int npcId)
-{
-    return getOrLoadNpcIcon(npcId);
-}
-
 StdPicture* getCustomPlayerTexture(Player_t& p)
 {
     int plrIdx = 1;
@@ -7557,6 +7552,11 @@ static StdPicture* getOrLoadNpcIcon(int npcId)
     StdPicture* raw = pic.get();
     s_worldNpcIcons[npcId] = std::move(pic);
     return raw->inited ? raw : nullptr;
+}
+
+StdPicture* getNpcIconTex(int npcId)
+{
+    return getOrLoadNpcIcon(npcId);
 }
 
 bool drawWorldCustomPlayer(int drawX, int drawY, int wpW, int wpH)
