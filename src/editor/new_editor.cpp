@@ -1176,6 +1176,48 @@ void EditorScreen::UpdateNPCScreen(CallMode mode)
             m_special_page = SPECIAL_PAGE_OBJ_LAYER;
     }
 
+    if(m_special_page == SPECIAL_PAGE_NONE)
+    {
+        int tgtId = (int)EditorCursor.NPC.Type;
+        int tgtCnt = 0;
+        for(int i = 1; i <= numNPCs; ++i)
+            if((int)NPC[i].Type == tgtId) tgtCnt++;
+        int bx = e_ScreenW - 196;
+        int bw = 192;
+        int bh = 36;
+        int by1 = (e_ScreenH >= 572) ? 486 : (e_ScreenH - 86);
+        int by2 = by1 + 42;
+        bool in1 = (e_CursorX >= bx && e_CursorX < bx + bw && e_CursorY >= by1 && e_CursorY < by1 + bh);
+        bool in2 = (e_CursorX >= bx && e_CursorX < bx + bw && e_CursorY >= by2 && e_CursorY < by2 + bh);
+        if(mode == CallMode::Render)
+        {
+            XTColor c1 = (tgtCnt > 0) ? (in1 && SharedCursor.Primary ? XTColor(25, 95, 50) : XTColor(40, 140, 75)) : XTColor(60, 70, 80, 180);
+            XTColor c2 = (tgtCnt > 0) ? (in2 && SharedCursor.Primary ? XTColor(115, 25, 25) : XTColor(175, 45, 45)) : XTColor(60, 70, 80, 180);
+            XRender::renderRect(bx, by1, bw, bh, c1, true);
+            SuperPrintCenter(fmt::sprintf_ne("REPLACE ALL (%d)", tgtCnt), 3, bx + bw / 2, by1 + 10, XTColor(255, 255, 255));
+            XRender::renderRect(bx, by2, bw, bh, c2, true);
+            SuperPrintCenter(fmt::sprintf_ne("REMOVE ALL (%d)", tgtCnt), 3, bx + bw / 2, by2 + 10, XTColor(255, 255, 255));
+        }
+        else if(mode == CallMode::Logic && MenuMouseRelease && tgtCnt > 0 && tgtId >= 1 && tgtId <= maxNPCType)
+        {
+            if(in1)
+            {
+                extern int g_replaceSrcNpc;
+                g_replaceSrcNpc = tgtId;
+                m_special_page = SPECIAL_PAGE_REPLACE_NPC;
+                MenuMouseRelease = false;
+                PlaySound(SFX_Saw);
+            }
+            else if(in2)
+            {
+                for(int i = numNPCs; i >= 1; --i)
+                    if((int)NPC[i].Type == tgtId) { NPC[i].DefaultType = NPCID_NULL; KillNPC(i, 9); }
+                MenuMouseRelease = false;
+                PlaySound(SFX_Smash);
+            }
+        }
+    }
+
 
     // NPC selector
     if(!EditorCustom::npc_pages.empty() && m_NPC_page > 0 && m_NPC_page <= (int)EditorCustom::npc_pages.size())
